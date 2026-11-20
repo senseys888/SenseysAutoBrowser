@@ -1,0 +1,834 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1117"
+    android:keepScreenOn="true">
+
+    <LinearLayout
+        android:id="@+id/mainLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- Sadeleştirilmiş, Modern Üst Çubuk (Hem Telefon Dik Ekran hem Araç Yatay Ekran Uyumlu) -->
+        <LinearLayout
+            android:id="@+id/topBar"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="#151821"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp">
+
+            <!-- Sandviç Menü Butonu -->
+            <Button
+                android:id="@+id/btnMenu"
+                android:layout_width="42dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="☰"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <!-- Üst Bar Ana Sayfa Butonu -->
+            <Button
+                android:id="@+id/btnTopHome"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="🏠"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <!-- Geri Butonu -->
+            <Button
+                android:id="@+id/btnBack"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="⬅"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <!-- Geniş ve Temiz Adres / Arama Çubuğu -->
+            <EditText
+                android:id="@+id/urlInput"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="#222634"
+                android:hint="Ara veya adres girin..."
+                android:imeOptions="actionGo|flagNoExtractUi"
+                android:inputType="textUri"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A92A6"
+                android:textSize="13sp" />
+
+            <!-- Git / Ara Butonu -->
+            <Button
+                android:id="@+id/btnGo"
+                android:layout_width="42dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#00897B"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="➔"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <!-- Sesli Arama (Mikrofon) Butonu -->
+            <Button
+                android:id="@+id/btnVoiceSearch"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="🎤"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <!-- Dahili Klavye Butonu -->
+            <Button
+                android:id="@+id/btnKeyboard"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="⌨"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <!-- Tam Ekran Butonu -->
+            <Button
+                android:id="@+id/btnFullscreen"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:backgroundTint="#252A3A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="⛶"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Sayfa Yükleme Çubuğu -->
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progressTint="#00E5FF"
+            android:visibility="gone" />
+
+        <!-- WebView, Ekran Yansıtma Alanı, Sandviç Menü Paneli ve Tam Ekran Çıkış Butonu -->
+        <FrameLayout
+            android:id="@+id/webViewContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.app45.senseysbrowser.CarWebView
+                android:id="@+id/webView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:focusable="true"
+                android:focusableInTouchMode="true" />
+
+            <SurfaceView
+                android:id="@+id/mirrorSurfaceView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/mirrorImageView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#000000"
+                android:contentDescription="Telefon Ekran Yansıtma"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <!-- Sandviç Menü Arka Plan Karartması (Dışarı tıklayınca kapatmak için) -->
+            <View
+                android:id="@+id/menuScrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#88000000"
+                android:visibility="gone" />
+
+            <!-- Açılır Sandviç Menü Paneli -->
+            <ScrollView
+                android:id="@+id/menuDrawer"
+                android:layout_width="305dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="start|top"
+                android:background="#181C26"
+                android:elevation="12dp"
+                android:fillViewport="false"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="6dp"
+                        android:paddingBottom="10dp"
+                        android:text="Hızlı Menü"
+                        android:textColor="#8A92A6"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnHome"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#252A3A"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🏠   Ana Ekran"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnYoutube"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#B71C1C"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="▶   YouTube"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnYtMusic"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#AD1457"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🎵   YouTube Music"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnChrome"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#1565C0"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🎙️   Sesli Asistan"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnLiveTv"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#00695C"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="📺   Canlı TV &amp; IPTV"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnRadio"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#E65100"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="📻   Online Radyo"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+
+                    <Button
+                        android:id="@+id/btnSettings"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginBottom="8dp"
+                        android:backgroundTint="#00838F"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="⚙️   Ayarlar &amp; Android Auto"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <!-- Sandviç Panel Dahili Ekolayzer & Süper Bass Modülü -->
+                    <LinearLayout
+                        android:id="@+id/eqPanelContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:background="#121620"
+                        android:orientation="vertical"
+                        android:padding="10dp">
+
+                        <!-- Ekolayzer Başlık + ON/OFF Butonu -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="🎛️ Ses Ekolayzer"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="13sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvEqActivePreset"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Şablon: 🔥 Süper Bass"
+                                    android:textColor="#80D8FF"
+                                    android:textSize="10sp" />
+                            </LinearLayout>
+
+                            <Button
+                                android:id="@+id/btnEqToggle"
+                                android:layout_width="86dp"
+                                android:layout_height="34dp"
+                                android:backgroundTint="#37474F"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="KAPALI"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Tanımlı Şablonlar (1. Satır: Süper Bass, Pop, Rock) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnEqPresetSuperBass"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1.15"
+                                android:backgroundTint="#D84315"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🔥 Süper Bass"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnEqPresetPop"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="0.92"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🎵 Pop"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnEqPresetRock"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="0.92"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🎸 Rock"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Tanımlı Şablonlar (2. Satır: Vokal, Sinema, Düz) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="6dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnEqPresetVocal"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🎙️ Vokal"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnEqPresetCinema"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🎬 Sinema"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnEqPresetFlat"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="⚖️ Düz"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Manuel Müdahale Kaydırıcıları (5 Bant: Bas, Alt-Orta, Orta, Üst-Orta, Tiz) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="58dp"
+                                android:layout_height="wrap_content"
+                                android:text="Bas 60Hz"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                            <SeekBar
+                                android:id="@+id/seekEqBand0"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:max="20"
+                                android:progress="20"
+                                android:progressTint="#FF6D00"
+                                android:thumbTint="#FF9100" />
+                            <TextView
+                                android:id="@+id/tvEqBand0Val"
+                                android:layout_width="42dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="end"
+                                android:text="+10 dB"
+                                android:textColor="#FFD54F"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="58dp"
+                                android:layout_height="wrap_content"
+                                android:text="Alt 230Hz"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                            <SeekBar
+                                android:id="@+id/seekEqBand1"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:max="20"
+                                android:progress="17"
+                                android:progressTint="#00E5FF"
+                                android:thumbTint="#80D8FF" />
+                            <TextView
+                                android:id="@+id/tvEqBand1Val"
+                                android:layout_width="42dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="end"
+                                android:text="+7 dB"
+                                android:textColor="#E2E8F0"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="58dp"
+                                android:layout_height="wrap_content"
+                                android:text="Orta 910Hz"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                            <SeekBar
+                                android:id="@+id/seekEqBand2"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:max="20"
+                                android:progress="10"
+                                android:progressTint="#00E5FF"
+                                android:thumbTint="#80D8FF" />
+                            <TextView
+                                android:id="@+id/tvEqBand2Val"
+                                android:layout_width="42dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="end"
+                                android:text="0 dB"
+                                android:textColor="#E2E8F0"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="58dp"
+                                android:layout_height="wrap_content"
+                                android:text="Üst 3.6kHz"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                            <SeekBar
+                                android:id="@+id/seekEqBand3"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:max="20"
+                                android:progress="12"
+                                android:progressTint="#00E5FF"
+                                android:thumbTint="#80D8FF" />
+                            <TextView
+                                android:id="@+id/tvEqBand3Val"
+                                android:layout_width="42dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="end"
+                                android:text="+2 dB"
+                                android:textColor="#E2E8F0"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:layout_width="58dp"
+                                android:layout_height="wrap_content"
+                                android:text="Tiz 14kHz"
+                                android:textColor="#CBD5E1"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                            <SeekBar
+                                android:id="@+id/seekEqBand4"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:max="20"
+                                android:progress="14"
+                                android:progressTint="#00E5FF"
+                                android:thumbTint="#80D8FF" />
+                            <TextView
+                                android:id="@+id/tvEqBand4Val"
+                                android:layout_width="42dp"
+                                android:layout_height="wrap_content"
+                                android:gravity="end"
+                                android:text="+4 dB"
+                                android:textColor="#E2E8F0"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                    </LinearLayout>
+
+                    <!-- Sandviç Panel Android Auto Görünürlük Durumu Rozeti -->
+                    <TextView
+                        android:id="@+id/tvMenuAaStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="#1E2636"
+                        android:padding="10dp"
+                        android:text="✅ Android Auto Görünürlüğü Aktif"
+                        android:textColor="#69F0AE"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                </LinearLayout>
+            </ScrollView>
+
+        </FrameLayout>
+
+        <!-- Araç Hareket Halindeyken İsteğe Bağlı Kullanılan Kompakt Dahili Klavye (Sadece ⌨ tuşuyla açılır) -->
+        <LinearLayout
+            android:id="@+id/inAppKeyboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#141720"
+            android:orientation="vertical"
+            android:padding="2dp"
+            android:visibility="gone">
+
+            <!-- Klavye Üst Bilgi ve Mod Satırı -->
+            <LinearLayout
+                android:id="@+id/keyboardHeaderRow"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp">
+
+                <Button
+                    android:id="@+id/btnKbTargetToggle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#283593"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="Hedef: Otomatik (Web / URL)"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnKbClear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#4527A0"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="Temizle"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnKbVoice"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#C62828"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="🎤 Sesli Ara"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <Button
+                    android:id="@+id/btnKbHide"
+                    android:layout_width="64dp"
+                    android:layout_height="24dp"
+                    android:backgroundTint="#37474F"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:padding="0dp"
+                    android:text="Gizle ▼"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <!-- Dinamik Tuş Satırları Konteyneri -->
+            <LinearLayout
+                android:id="@+id/keyboardRowsContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <!-- WebChromeClient Tam Ekran Video Konteyneri -->
+    <FrameLayout
+        android:id="@+id/fullscreenContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:elevation="16dp"
+        android:visibility="gone" />
+
+    <!-- En Üst Katman Tam Ekran Çıkış ve Ana Ekran Kontrol Kapsülü (fullscreenContainer'ın da üstünde!) -->
+    <LinearLayout
+        android:id="@+id/fullscreenOverlayControls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="10dp"
+        android:elevation="32dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:translationZ="32dp"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnFullscreenHome"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
+            android:alpha="0.88"
+            android:backgroundTint="#DD1A1D26"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:text="🏠"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnExitFullscreen"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:alpha="0.88"
+            android:backgroundTint="#DDD32F2F"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:text="✕"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+</FrameLayout>

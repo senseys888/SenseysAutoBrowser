@@ -1,0 +1,22 @@
+*.iml
+.gradle
+/local.properties
+.idea/
+.DS_Store
+/build
+app/build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Güvenlik & Gizlilik (IPTV listeleri, anahtarlar, sertifikalar)
+*.m3u
+*.m3u8
+*.jks
+*.keystore
+*.p12
+
+# OS / Editor
+Thumbs.db
+*.bak
