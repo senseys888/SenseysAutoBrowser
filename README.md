@@ -25,7 +25,7 @@ Sensey's Auto Browser, Android Auto ve Android Automotive OS (ör. Renault OpenR
 ### Kaynak Koddan Derleme
 
 ```bash
-git clone https://github.com/KULLANICI_ADINIZ/SenseysAutoBrowser.git
+git clone https://github.com/senseys888/SenseysAutoBrowser.git
 cd SenseysAutoBrowser
 ./gradlew assembleRelease
 ```
