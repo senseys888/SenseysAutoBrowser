@@ -306,8 +306,8 @@ object LiveTvHub {
 
                     /* Video Oynatıcı Bölümü */
                     .player-pane {
-                        width: 48%;
-                        min-width: 300px;
+                        width: 50%;
+                        min-width: 240px;
                         background: #05070b;
                         border-right: 1px solid rgba(255, 255, 255, 0.09);
                         display: flex;
@@ -318,7 +318,7 @@ object LiveTvHub {
                     .video-stage {
                         flex: 1;
                         width: 100%;
-                        min-height: 160px;
+                        min-height: 140px;
                         position: relative;
                         background: #000000;
                         display: flex;
@@ -327,9 +327,11 @@ object LiveTvHub {
                         overflow: hidden;
                     }
                     video#tvVideo {
+                        position: absolute;
+                        inset: 0;
                         width: 100%;
                         height: 100%;
-                        object-fit: contain;
+                        object-fit: fill;
                         background: #000000;
                     }
                     .video-overlay-msg {
@@ -917,9 +919,9 @@ object LiveTvHub {
                         flex-shrink: 0;
                     }
 
-                    /* Tam Ekran Video Modu ve Sağ Üst Kırmızı X Butonu Çakışma Koruması */
+                    /* Tam Ekran Video Modu ve Sol Üst Kırmızı X Butonu Çakışma Koruması */
                     html.senseys-native-fs .iptv-header-row {
-                        padding-right: 112px !important;
+                        padding-left: 205px !important;
                     }
                     html.senseys-native-fs .m3u-modal {
                         padding-top: 56px !important;
@@ -928,21 +930,62 @@ object LiveTvHub {
                     .iptv-shell.video-expanded .channels-pane {
                         display: none !important;
                     }
+                    .iptv-shell.video-expanded .iptv-body,
                     .iptv-shell.video-expanded .player-pane {
-                        width: 100% !important;
-                        height: 100% !important;
-                        border-right: none;
+                        position: fixed !important;
+                        inset: 0 !important;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        min-width: 100vw !important;
+                        min-height: 100vh !important;
+                        border: none !important;
+                        z-index: 80 !important;
+                        background: #000000 !important;
+                    }
+                    .iptv-shell.video-expanded .video-stage {
+                        position: fixed !important;
+                        inset: 0 !important;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        min-height: 100vh !important;
+                        z-index: 81 !important;
+                    }
+                    .iptv-shell.video-expanded video#tvVideo {
+                        position: fixed !important;
+                        inset: 0 !important;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        max-width: 100vw !important;
+                        max-height: 100vh !important;
+                    }
+                    .iptv-shell.video-expanded .player-info-bar {
+                        position: fixed !important;
+                        left: 14px !important;
+                        right: 14px !important;
+                        bottom: 12px !important;
+                        z-index: 92 !important;
+                        background: rgba(12, 16, 27, 0.88) !important;
+                        border: 1px solid rgba(255, 255, 255, 0.16) !important;
+                        border-radius: 16px !important;
+                        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65) !important;
+                        transition: opacity 0.25s ease, transform 0.25s ease;
+                    }
+                    .iptv-shell.video-expanded.controls-hidden .player-info-bar {
+                        opacity: 0 !important;
+                        pointer-events: none !important;
+                        transform: translateY(18px);
                     }
 
-                    @media (max-width: 720px) {
+                    /* Yalnızca dik (portrait) telefon ekranlarında alt-üst dizilime geç; yatay araç ekranlarında yan yana kal! */
+                    @media (max-width: 640px) and (orientation: portrait) {
                         .iptv-body {
                             flex-direction: column;
                         }
                         .player-pane {
                             width: 100%;
                             min-width: 0;
-                            height: 42%;
-                            min-height: 220px;
+                            height: 44%;
+                            min-height: 210px;
                             border-right: none;
                             border-bottom: 1px solid rgba(255, 255, 255, 0.1);
                         }
@@ -957,7 +1000,7 @@ object LiveTvHub {
                     <!-- ÜST BAR: Tek Satırda Menü/Ana Ekran + Arama + Açılır Mod Seçici + Geniş Kategoriler + Ayarlar -->
                     <div class="iptv-topbar">
                         <div class="iptv-header-row">
-                            <button class="nav-icon-btn" onclick="location.href='senseys://menu'" title="Menü">☰</button>
+                            <button class="nav-icon-btn" onclick="location.href='senseys://settings'" title="Tüm Ayarlar ve Kontrol Merkezi">⚙️</button>
                             <button class="nav-icon-btn" onclick="location.href='senseys://home'" title="Ana Ekran">🏠</button>
 
                             <input id="channelSearch" class="iptv-search" type="search" placeholder="🔍 Ara..." oninput="onSearchChanged()" />
@@ -994,8 +1037,8 @@ object LiveTvHub {
                     <!-- Gövde: Solda Oynatıcı + Sağda A-Z Kanal Listesi -->
                     <div class="iptv-body">
                         <div class="player-pane">
-                            <div class="video-stage">
-                                <video id="tvVideo" playsinline webkit-playsinline controls></video>
+                            <div class="video-stage" onclick="onVideoStageTapped(event)">
+                                <video id="tvVideo" playsinline webkit-playsinline></video>
                                 <div id="videoOverlay" class="video-overlay-msg">
                                     <div id="ovIcon" class="ov-icon">📺</div>
                                     <div id="ovTitle" class="ov-title">Kanal Seçin</div>
@@ -1017,6 +1060,7 @@ object LiveTvHub {
                                         </div>
                                     </div>
                                     <div class="ch-now-right">
+                                        <button id="btnTvFitMode" class="mini-action-btn" onclick="cycleTvFitMode()" title="Ekran Doldurma Oranı">↔ Tam Doldur</button>
                                         <button id="btnSourceSwitch" class="mini-action-btn" onclick="switchStreamSource()" title="Alternatif Yayın Kaynağı">🔄 1/1</button>
                                         <button id="btnFavCurrent" class="mini-action-btn" onclick="toggleCurrentFav()" title="Favorilere Ekle">★</button>
                                         <span id="statusPill" class="status-pill">HAZIR</span>
@@ -2429,12 +2473,90 @@ object LiveTvHub {
                         toggleFav(currentChannel.id);
                     }
 
+                    var fsControlsHideTimer = null;
+
+                    function scheduleHideExpandedControls() {
+                        if (fsControlsHideTimer) clearTimeout(fsControlsHideTimer);
+                        var shell = document.getElementById('iptvShell');
+                        if (!shell || !shell.classList.contains('video-expanded')) return;
+                        fsControlsHideTimer = setTimeout(function() {
+                            if (shell.classList.contains('video-expanded')) {
+                                shell.classList.add('controls-hidden');
+                            }
+                        }, 3500);
+                    }
+
                     function toggleExpandedVideo() {
                         var shell = document.getElementById('iptvShell');
                         var btn = document.getElementById('btnExpandVideo');
                         var expanded = shell.classList.toggle('video-expanded');
+                        shell.classList.remove('controls-hidden');
                         btn.textContent = expanded ? '✕ Liste' : '⛶ Tam Ekran';
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.setImmersiveFullscreen === 'function') {
+                            window.SenseysMediaBridge.setImmersiveFullscreen(expanded);
+                        }
+                        if (expanded) {
+                            scheduleHideExpandedControls();
+                        } else if (fsControlsHideTimer) {
+                            clearTimeout(fsControlsHideTimer);
+                            fsControlsHideTimer = null;
+                        }
                     }
+
+                    function onVideoStageTapped(e) {
+                        if (e && e.target && e.target.closest && e.target.closest('.ov-actions')) return;
+                        var shell = document.getElementById('iptvShell');
+                        if (!shell) return;
+                        if (!shell.classList.contains('video-expanded')) {
+                            if (currentChannel) {
+                                toggleExpandedVideo();
+                            }
+                        } else {
+                            var nowHidden = shell.classList.toggle('controls-hidden');
+                            if (!nowHidden) {
+                                scheduleHideExpandedControls();
+                            } else if (fsControlsHideTimer) {
+                                clearTimeout(fsControlsHideTimer);
+                            }
+                        }
+                    }
+
+                    function applyTvFitMode(mode) {
+                        var fit = (mode === 'cover' || mode === 'contain' || mode === 'fill') ? mode : 'fill';
+                        var v = document.getElementById('tvVideo');
+                        if (v) {
+                            v.style.setProperty('object-fit', fit, 'important');
+                        }
+                        var b = document.getElementById('btnTvFitMode');
+                        if (b) {
+                            b.textContent = fit === 'fill' ? '↔ Tam Doldur' : (fit === 'cover' ? '🔍 Yakınlaştır' : '📐 Oranlı');
+                        }
+                    }
+
+                    function cycleTvFitMode() {
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.cycleVideoFitMode === 'function') {
+                            var next = window.SenseysMediaBridge.cycleVideoFitMode();
+                            applyTvFitMode(next);
+                        } else {
+                            var v = document.getElementById('tvVideo');
+                            var cur = (v && v.style.objectFit) || 'fill';
+                            var nextLocal = cur === 'fill' ? 'cover' : (cur === 'cover' ? 'contain' : 'fill');
+                            applyTvFitMode(nextLocal);
+                        }
+                        scheduleHideExpandedControls();
+                    }
+
+                    window.__onNativeTvFitModeChanged = function(mode) {
+                        applyTvFitMode(mode);
+                    };
+
+                    try {
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.getVideoFitMode === 'function') {
+                            applyTvFitMode(window.SenseysMediaBridge.getVideoFitMode());
+                        } else {
+                            applyTvFitMode('fill');
+                        }
+                    } catch (e) {}
 
                     function switchM3uTab(tab) {
                         var tabs = ['url', 'raw', 'presets'];

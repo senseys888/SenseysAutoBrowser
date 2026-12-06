@@ -83,6 +83,14 @@ class ScreenMirrorService : Service() {
         private val listeners = CopyOnWriteArraySet<() -> Unit>()
         private var frameListener: ((Bitmap) -> Unit)? = null
 
+        @Volatile
+        private var lastCapturedPhoneWidth: Int = 1080
+
+        @Volatile
+        private var lastCapturedPhoneHeight: Int = 2400
+
+        fun getPhoneRealDimensions(): Pair<Int, Int> = lastCapturedPhoneWidth to lastCapturedPhoneHeight
+
         // Araç (Alıcı / Receiver) durumu
         private val isReceiverRunning = AtomicBoolean(false)
         private val isPhoneConnectedToCar = AtomicBoolean(false)
@@ -90,6 +98,8 @@ class ScreenMirrorService : Service() {
         private var receiverServerSocket: ServerSocket? = null
         private var receiverUdpSocket: DatagramSocket? = null
         private var activeStreamClientSocket: Socket? = null
+        private var activeStreamOutput: DataOutputStream? = null
+        private val remoteCmdExecutor = Executors.newSingleThreadExecutor()
 
         // Telefon (Verici / Sender) durumu
         private val isSenderRunning = AtomicBoolean(false)
@@ -311,12 +321,24 @@ class ScreenMirrorService : Service() {
                     isStreamClient = true
                     try { activeStreamClientSocket?.close() } catch (_: Exception) {}
                     activeStreamClientSocket = client
+                    activeStreamOutput = output
                     connectedPhoneAddress = client.inetAddress?.hostAddress
                     isPhoneConnectedToCar.set(true)
                     notifyListeners()
 
                     while (isReceiverRunning.get() && !client.isClosed) {
-                        val length = input.readInt()
+                        val packetTypeOrLen = input.readInt()
+                        if (packetTypeOrLen == -1001) {
+                            // Telefon gerçek ekran çözünürlüğü bildirimi
+                            val pw = input.readInt()
+                            val ph = input.readInt()
+                            if (pw > 0 && ph > 0) {
+                                lastCapturedPhoneWidth = pw
+                                lastCapturedPhoneHeight = ph
+                            }
+                            continue
+                        }
+                        val length = packetTypeOrLen
                         if (length <= 0 || length > 5_000_000) break
                         val frameBytes = ByteArray(length)
                         input.readFully(frameBytes)
@@ -333,6 +355,7 @@ class ScreenMirrorService : Service() {
                     try { client.close() } catch (_: Exception) {}
                     if (isStreamClient && activeStreamClientSocket == client) {
                         activeStreamClientSocket = null
+                        activeStreamOutput = null
                         connectedPhoneAddress = null
                         isPhoneConnectedToCar.set(false)
                         notifyListeners()
@@ -354,6 +377,43 @@ class ScreenMirrorService : Service() {
             notifyListeners()
         }
 
+        fun sendRemoteControlCommand(cmdLine: String) {
+            val out = activeStreamOutput ?: return
+            remoteCmdExecutor.execute {
+                try {
+                    synchronized(out) {
+                        val bytes = (cmdLine.trim() + "\n").toByteArray(Charsets.UTF_8)
+                        out.writeInt(bytes.size)
+                        out.write(bytes)
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        fun ensureCaptureStarted(context: Context) {
+            val appCtx = context.applicationContext
+            if (mediaProjection != null && virtualDisplay != null) {
+                notifyListeners()
+                return
+            }
+            if (hasPermission()) {
+                val serviceIntent = Intent(appCtx, ScreenMirrorService::class.java).apply {
+                    action = ACTION_START_CAPTURE
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(serviceIntent)
+                } else {
+                    appCtx.startService(serviceIntent)
+                }
+            }
+        }
+
+        fun isLocalMirrorReady(): Boolean {
+            return mediaProjection != null
+        }
+
         /**
          * TELEFON TARAFI (VERİCİ):
          * MainActivity'den alınan MediaProjection iznini kaydeder ve Foreground Service'i başlatır.
@@ -373,10 +433,13 @@ class ScreenMirrorService : Service() {
         }
 
         fun stopPhoneSender(context: Context) {
-            val serviceIntent = Intent(context.applicationContext, ScreenMirrorService::class.java).apply {
-                action = ACTION_STOP_CAPTURE
+            try {
+                val appCtx = context.applicationContext
+                if (mediaProjection != null || isSenderRunning.get()) {
+                    appCtx.stopService(Intent(appCtx, ScreenMirrorService::class.java))
+                }
+            } catch (_: Throwable) {
             }
-            context.applicationContext.startService(serviceIntent)
         }
 
         /**
@@ -413,9 +476,11 @@ class ScreenMirrorService : Service() {
             val projection = mediaProjection ?: return
             val metrics = getPhoneDisplayMetrics(context)
 
-            // Gecikmesiz, akıcı kablosuz aktarım için optimal çözünürlük (uzun kenar ~960px)
+            // Gecikmesiz, akıcı yansıtma için optimal çözünürlük (uzun kenar ~960px)
             val rawW = metrics.widthPixels.coerceAtLeast(480)
             val rawH = metrics.heightPixels.coerceAtLeast(480)
+            lastCapturedPhoneWidth = rawW
+            lastCapturedPhoneHeight = rawH
             val maxDim = maxOf(rawW, rawH)
             val scale = if (maxDim > 960) 960f / maxDim.toFloat() else 1f
             val captureWidth = ((rawW * scale).toInt() / 2 * 2).coerceAtLeast(320)
@@ -463,10 +528,20 @@ class ScreenMirrorService : Service() {
                         tempBitmap
                     }
 
-                    val baos = ByteArrayOutputStream(40960)
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 72, baos)
-                    finalBitmap.recycle()
-                    latestJpegFrame.set(baos.toByteArray())
+                    // 1) Kablosuz AAOS bağlıysa JPEG kareyi de hazırla
+                    if (isSenderConnectedToCar.get()) {
+                        val baos = ByteArrayOutputStream(40960)
+                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+                        latestJpegFrame.set(baos.toByteArray())
+                    }
+
+                    // 2) Android Auto (aynı cihaz içindeki CarBrowserActivity) dinleyicisine doğrudan Bitmap ilet!
+                    val localListener = frameListener
+                    if (localListener != null && !isPhoneConnectedToCar.get()) {
+                        localListener.invoke(finalBitmap)
+                    } else {
+                        finalBitmap.recycle()
+                    }
                 } catch (_: Exception) {
                 } finally {
                     try { image.close() } catch (_: Exception) {}
@@ -515,8 +590,25 @@ class ScreenMirrorService : Service() {
                         socket.connect(InetSocketAddress(carIp, STREAM_PORT), 2500)
 
                         val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 65536))
+                        val inp = DataInputStream(BufferedInputStream(socket.getInputStream(), 4096))
                         out.write(MAGIC_STREAM.toByteArray(Charsets.UTF_8))
                         out.flush()
+
+                        // Araçtan gelen dokunma / tuş / uygulama başlatma komutlarını dinle
+                        val activeSockRef = socket
+                        Thread {
+                            try {
+                                while (isSenderRunning.get() && !activeSockRef.isClosed) {
+                                    val cmdLen = inp.readInt()
+                                    if (cmdLen <= 0 || cmdLen > 4096) break
+                                    val cmdBytes = ByteArray(cmdLen)
+                                    inp.readFully(cmdBytes)
+                                    val cmdStr = String(cmdBytes, Charsets.UTF_8).trim()
+                                    handleIncomingRemoteCommandFromCar(context, cmdStr)
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }.apply { isDaemon = true; start() }
 
                         connectedCarAddress = carIp
                         isSenderConnectedToCar.set(true)
@@ -524,6 +616,8 @@ class ScreenMirrorService : Service() {
 
                         var lastSentFrame: ByteArray? = null
                         var lastSendTime = 0L
+                        var lastReportedW = 0
+                        var lastReportedH = 0
 
                         while (isSenderRunning.get() && mediaProjection != null && !socket.isClosed) {
                             // Telefon ekran yönü değiştiyse (Dikey <-> Yatay) yakalama boyutunu güncelle
@@ -535,6 +629,14 @@ class ScreenMirrorService : Service() {
                             } else if (lastWidth == 0) {
                                 lastWidth = metrics.widthPixels
                                 lastHeight = metrics.heightPixels
+                            }
+
+                            if (lastWidth != lastReportedW || lastHeight != lastReportedH) {
+                                lastReportedW = lastWidth
+                                lastReportedH = lastHeight
+                                out.writeInt(-1001)
+                                out.writeInt(lastWidth)
+                                out.writeInt(lastHeight)
                             }
 
                             val frame = latestJpegFrame.get()
@@ -667,6 +769,35 @@ class ScreenMirrorService : Service() {
             }
         }
 
+        private fun handleIncomingRemoteCommandFromCar(context: Context, cmdLine: String) {
+            val parts = cmdLine.split(' ').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return
+            when (parts[0]) {
+                "TAP" -> {
+                    val x = parts.getOrNull(1)?.toIntOrNull() ?: return
+                    val y = parts.getOrNull(2)?.toIntOrNull() ?: return
+                    val dur = parts.getOrNull(3)?.toLongOrNull() ?: 55L
+                    PhoneAppsManager.injectTap(context, x, y, dur)
+                }
+                "SWIPE" -> {
+                    val x1 = parts.getOrNull(1)?.toIntOrNull() ?: return
+                    val y1 = parts.getOrNull(2)?.toIntOrNull() ?: return
+                    val x2 = parts.getOrNull(3)?.toIntOrNull() ?: return
+                    val y2 = parts.getOrNull(4)?.toIntOrNull() ?: return
+                    val dur = parts.getOrNull(5)?.toLongOrNull() ?: 220L
+                    PhoneAppsManager.injectSwipe(context, x1, y1, x2, y2, dur)
+                }
+                "KEY" -> {
+                    val action = parts.getOrNull(1) ?: return
+                    PhoneAppsManager.injectGlobalAction(context, action)
+                }
+                "LAUNCH" -> {
+                    val pkg = parts.getOrNull(1) ?: return
+                    PhoneAppsManager.startPackageOnDefaultDisplay(context, pkg)
+                }
+            }
+        }
+
         @Suppress("DEPRECATION")
         private fun getPhoneDisplayMetrics(context: Context): DisplayMetrics {
             val metrics = DisplayMetrics()
@@ -680,25 +811,90 @@ class ScreenMirrorService : Service() {
         }
     }
 
+    private val displayChangeListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY || mediaProjection == null) return
+            val metrics = getPhoneDisplayMetrics(applicationContext)
+            if (metrics.widthPixels != lastCapturedPhoneWidth || metrics.heightPixels != lastCapturedPhoneHeight) {
+                mainHandler.post {
+                    if (mediaProjection != null) {
+                        startOrUpdateCapturePipeline(applicationContext)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.registerDisplayListener(displayChangeListener, mainHandler)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_CAPTURE -> {
                 stopProjectionInternal()
-                stopForeground(true)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        stopForeground(true)
+                    }
+                } catch (_: Throwable) {
+                }
                 stopSelf()
                 notifyListeners()
                 return START_NOT_STICKY
             }
             else -> {
-                startMirrorForegroundNotification()
-                initMediaProjectionIfNeeded()
-                startOrUpdateCapturePipeline(applicationContext)
-                notifyListeners()
+                if (!hasPermission()) {
+                    stopProjectionInternal()
+                    stopSelf()
+                    notifyListeners()
+                    return START_NOT_STICKY
+                }
+                try {
+                    startMirrorForegroundNotification()
+                    initMediaProjectionIfNeeded()
+                    if (mediaProjection == null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            stopForeground(true)
+                        }
+                        stopSelf()
+                        notifyListeners()
+                        return START_NOT_STICKY
+                    }
+                    startOrUpdateCapturePipeline(applicationContext)
+                    notifyListeners()
+                } catch (_: Throwable) {
+                    stopProjectionInternal()
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            stopForeground(true)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    stopSelf()
+                    notifyListeners()
+                }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startMirrorForegroundNotification() {
@@ -802,6 +998,12 @@ class ScreenMirrorService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.unregisterDisplayListener(displayChangeListener)
+        } catch (_: Exception) {
+        }
+        PhoneAppsManager.onMirrorViewClosed(applicationContext)
         stopProjectionInternal()
         super.onDestroy()
     }

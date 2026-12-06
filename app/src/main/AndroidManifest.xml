@@ -5,23 +5,42 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <!-- Android 11+ (API 30+) üzerinde Android Auto, Shizuku ve Play Store görünürlük sorguları için -->
+    <!-- Android 11+ (API 30+) üzerinde Android Auto, TTS, Shizuku ve Play Store görünürlük sorguları için -->
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.android.vending" />
         <package android:name="com.google.android.gms" />
+        <package android:name="com.google.android.tts" />
+        <package android:name="com.samsung.SMT" />
+        <provider android:authorities="androidx.car.app.connection" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION" />
@@ -32,9 +51,21 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <!-- Renault OpenR Link (Android Automotive OS) ve telefon ortak donanım uyumluluğu -->
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="false" />
@@ -58,6 +89,7 @@
         android:required="false" />
 
     <application
+        android:name=".SenseysApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -72,9 +104,6 @@
 
         <meta-data
             android:name="com.google.android.gms.car.application"
-            android:resource="@xml/automotive_app_desc" />
-        <meta-data
-            android:name="com.android.automotive"
             android:resource="@xml/automotive_app_desc" />
         <meta-data
             android:name="distractionOptimized"
@@ -98,22 +127,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
-            <meta-data
-                android:name="distractionOptimized"
-                android:value="true" />
-        </activity>
-
-        <!-- Android Auto araç ekranı Activity tanımı -->
-        <activity
-            android:name=".CarBrowserActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode|density|fontScale|locale|layoutDirection|mcc|mnc"
-            android:exported="true"
-            android:hardwareAccelerated="true"
-            android:label="@string/app_name"
-            android:resizeableActivity="true"
-            android:theme="@style/Theme.SenseysAutoBrowser">
             <meta-data
                 android:name="distractionOptimized"
                 android:value="true" />
@@ -137,6 +151,29 @@
                 android:value="true" />
         </service>
 
+        <!-- Android Auto araç ekranından başlatılan tek seferlik Ekran Yansıtma İzin Yardımcısı -->
+        <activity
+            android:name=".MirrorPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Araç ekranından telefon uygulamalarına dokunma/kaydırma ileten Erişilebilirlik Servisi -->
+        <service
+            android:name=".PhoneControlAccessibilityService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_control_accessibility" />
+        </service>
+
         <!-- Telefon Ekran Yansıtma (MediaProjection) Foreground Servisi -->
         <service
             android:name=".ScreenMirrorService"
@@ -152,6 +189,17 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="true" />
+
+        <!-- Arabaya Biniş / Bluetooth & Android Auto Bağlantı Algılayıcısı -->
+        <receiver
+            android:name=".CarConnectionReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Shizuku Binder Bağlantı Sağlayıcısı -->
         <provider

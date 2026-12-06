@@ -15,8 +15,8 @@ android {
         applicationId = "com.app45.senseysbrowser"
         minSdk = 24
         targetSdk = 33
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 31
+        versionName = "1.30.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

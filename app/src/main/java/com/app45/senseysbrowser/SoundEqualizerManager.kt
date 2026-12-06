@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import org.json.JSONArray
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
@@ -75,9 +76,16 @@ object SoundEqualizerManager {
 
     private var globalEqualizer: Equalizer? = null
     private var globalBassBoost: BassBoost? = null
+    private val fxExecutor = Executors.newSingleThreadExecutor()
+
+    private fun dispatchApplyEffectsAsync() {
+        fxExecutor.execute {
+            applyCurrentEffectsInternal()
+        }
+    }
 
     @Synchronized
-    fun ensureLoaded(context: Context) {
+    fun ensureLoaded(context: Context, applyHardwareNow: Boolean = true) {
         if (isInitialized) return
         isInitialized = true
         try {
@@ -104,7 +112,9 @@ object SoundEqualizerManager {
             }
         } catch (_: Throwable) {
         }
-        applyCurrentEffectsInternal()
+        if (applyHardwareNow && eqEnabled) {
+            dispatchApplyEffectsAsync()
+        }
     }
 
     private fun saveState(context: Context) {
@@ -130,10 +140,10 @@ object SoundEqualizerManager {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        ensureLoaded(context)
+        ensureLoaded(context, applyHardwareNow = false)
         eqEnabled = enabled
         saveState(context)
-        applyCurrentEffectsInternal()
+        dispatchApplyEffectsAsync()
     }
 
     fun toggleEnabled(context: Context): Boolean {
@@ -153,7 +163,7 @@ object SoundEqualizerManager {
     }
 
     fun selectPreset(context: Context, presetId: String) {
-        ensureLoaded(context)
+        ensureLoaded(context, applyHardwareNow = false)
         val preset = PRESETS.firstOrNull { it.id == presetId } ?: return
         currentPresetId = preset.id
         for (i in 0 until BAND_COUNT) {
@@ -163,11 +173,11 @@ object SoundEqualizerManager {
             eqEnabled = true
         }
         saveState(context)
-        applyCurrentEffectsInternal()
+        dispatchApplyEffectsAsync()
     }
 
     fun setBandLevelDb(context: Context, bandIndex: Int, valueDb: Int) {
-        ensureLoaded(context)
+        ensureLoaded(context, applyHardwareNow = false)
         if (bandIndex !in 0 until BAND_COUNT) return
         currentBandsDb[bandIndex] = valueDb.coerceIn(MIN_DB, MAX_DB)
         currentPresetId = PRESET_CUSTOM
@@ -175,20 +185,19 @@ object SoundEqualizerManager {
             eqEnabled = true
         }
         saveState(context)
-        applyCurrentEffectsInternal()
+        dispatchApplyEffectsAsync()
     }
 
     /**
      * `RadioPlayerEngine` içindeki `MediaPlayer` oluşturulduğunda veya hazırlandığında
      * ses oturumu kimliğini (`audioSessionId`) ekolayzere bağlar.
      */
-    @Synchronized
     fun attachAudioSession(context: Context, audioSessionId: Int) {
-        ensureLoaded(context)
+        ensureLoaded(context, applyHardwareNow = false)
         if (audioSessionId > 0) {
             activePlayerSessionId = audioSessionId
         }
-        applyCurrentEffectsInternal()
+        dispatchApplyEffectsAsync()
     }
 
     @Synchronized
@@ -203,7 +212,7 @@ object SoundEqualizerManager {
         // Çift DSP filtresi üst üste binip donanım limiter kesilmesi (clipping dropout) yapmaması için
         // radyo aktifken global session 0 efektini devre dışı bırak.
         val sessionId = activePlayerSessionId
-        if (sessionId > 0 && RadioPlayerEngine.isRadioSessionActive()) {
+        if (sessionId > 0 && (RadioPlayerEngine.isRadioSessionActive() || LocalMusicPlayerManager.isMusicSessionActive())) {
             try {
                 globalEqualizer?.enabled = false
                 globalBassBoost?.enabled = false

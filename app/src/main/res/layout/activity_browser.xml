@@ -35,7 +35,7 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:padding="0dp"
-                android:text="☰"
+                android:text="⚙️"
                 android:textColor="#FFFFFF"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -237,6 +237,23 @@
                         android:textStyle="bold" />
 
                     <Button
+                        android:id="@+id/btnCustomizeHome"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#20314A"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🎨   Ana Ekranı Özelleştir"
+                        android:textAllCaps="false"
+                        android:textColor="#80D8FF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
                         android:id="@+id/btnYoutube"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
@@ -252,6 +269,102 @@
                         android:textColor="#FFFFFF"
                         android:textSize="14sp"
                         android:textStyle="bold" />
+
+                    <!-- Video Ekran Boyutu & Oran Seçenekleri (Standart / Ekrana Sığdır / Tam Doldur / Yakınlaştır) -->
+                    <LinearLayout
+                        android:id="@+id/videoModeMenuPanel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="6dp"
+                        android:background="#121620"
+                        android:orientation="vertical"
+                        android:padding="9dp">
+
+                        <TextView
+                            android:id="@+id/tvMenuVideoModeTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingBottom="6dp"
+                            android:text="📺 Video Ekran Boyutu: Standart"
+                            android:textColor="#80D8FF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnMenuVideoStandard"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#00897B"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="▢ Standart"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnMenuVideoContain"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="📐 Ekrana Sığdır"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnMenuVideoFill"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="↔ Tam Doldur"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnMenuVideoCover"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#252A3A"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:padding="0dp"
+                                android:text="🔍 Yakınlaştır"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <Button
                         android:id="@+id/btnYtMusic"
@@ -288,6 +401,74 @@
                         android:textStyle="bold" />
 
                     <Button
+                        android:id="@+id/btnGeminiAi"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#4527A0"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="✨   Gemini Sesli AI"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnChatGptAi"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#0E7C61"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🤖   ChatGPT Sesli AI"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnAddCurrentFavorite"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#2E3B55"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="⭐   Bu Sayfayı Favoriye Ekle"
+                        android:textAllCaps="false"
+                        android:textColor="#FFD54F"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnPhoneApps"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#1E40AF"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="📱   Telefon Uygulamaları"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
                         android:id="@+id/btnLiveTv"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
@@ -299,6 +480,23 @@
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
                         android:text="📺   Canlı TV &amp; IPTV"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnLocalMusic"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#7C3AED"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="🎵   Telefondaki Müzikler"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="14sp"
@@ -321,6 +519,22 @@
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
+                    <Button
+                        android:id="@+id/btnWelcomeMessage"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginBottom="6dp"
+                        android:backgroundTint="#6A1B9A"
+                        android:gravity="start|center_vertical"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="👋   Karşılama Mesajı"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnSettings"
@@ -789,12 +1003,12 @@
         android:elevation="16dp"
         android:visibility="gone" />
 
-    <!-- En Üst Katman Tam Ekran Çıkış ve Ana Ekran Kontrol Kapsülü (fullscreenContainer'ın da üstünde!) -->
+    <!-- En Üst Katman Tam Ekran Çıkış ve Ana Ekran Kontrol Kapsülü (Sol Üst — Sürücü Tarafı) -->
     <LinearLayout
         android:id="@+id/fullscreenOverlayControls"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
+        android:layout_gravity="top|start"
         android:layout_margin="10dp"
         android:elevation="32dp"
         android:gravity="center_vertical"
@@ -820,6 +1034,7 @@
             android:id="@+id/btnExitFullscreen"
             android:layout_width="44dp"
             android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
             android:alpha="0.88"
             android:backgroundTint="#DDD32F2F"
             android:insetTop="0dp"
@@ -828,6 +1043,122 @@
             android:text="✕"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnVideoFitMode"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:alpha="0.88"
+            android:backgroundTint="#DD1A1D26"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="📐 Sığdır"
+            android:textAllCaps="false"
+            android:textColor="#80D8FF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Telefon Uygulaması Yansıtma Modu Yüzen Kontrol Çubuğu (Sol Üst — Sürücü Tarafı) -->
+    <LinearLayout
+        android:id="@+id/mirrorOverlayControls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="8dp"
+        android:elevation="36dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:translationZ="36dp"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnMirrorHome"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="5dp"
+            android:alpha="0.90"
+            android:backgroundTint="#DD1A1D26"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:text="🏠"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnMirrorAppsList"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:layout_marginEnd="5dp"
+            android:alpha="0.90"
+            android:backgroundTint="#DD1E3A8A"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="📱 Uygulamalar"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnMirrorPhoneBack"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:layout_marginEnd="5dp"
+            android:alpha="0.90"
+            android:backgroundTint="#DD263238"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="◀ Geri"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnMirrorPhoneHome"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:layout_marginEnd="5dp"
+            android:alpha="0.90"
+            android:backgroundTint="#DD263238"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
+            android:text="● Ana"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnMirrorPocketDim"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:alpha="0.90"
+            android:backgroundTint="#DD37474F"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="44dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="🌑 Cep Modu"
+            android:textAllCaps="false"
+            android:textColor="#FFD54F"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 

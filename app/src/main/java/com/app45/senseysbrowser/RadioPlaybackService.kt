@@ -146,6 +146,7 @@ class RadioPlaybackService : Service() {
         lastIsPlaying = null
         try {
             RadioPlayerEngine.stop(applicationContext)
+            LocalMusicPlayerManager.stop(applicationContext)
             AndroidAutoManager.releaseDrivingMediaSession(applicationContext)
         } catch (_: Throwable) {
         }

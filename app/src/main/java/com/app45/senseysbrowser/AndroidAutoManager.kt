@@ -125,6 +125,9 @@ object AndroidAutoManager {
     @Volatile
     private var lastIsPlaying: Boolean = true
 
+    @Volatile
+    private var lastAppliedSessionSignature: String = ""
+
     fun setMediaSessionCallbackListener(listener: MediaSessionCallbackListener?) {
         this.mediaSessionListener = listener
     }
@@ -487,6 +490,16 @@ object AndroidAutoManager {
 
     // --- Android Auto & Sistem Görünürlük Kontrolü (Diagnostic) ---
 
+    fun inspectStatusAsync(context: Context, onResult: (DiagnosticReport) -> Unit) {
+        val appCtx = context.applicationContext ?: context
+        executor.execute {
+            val report = inspectStatus(appCtx)
+            mainHandler.post {
+                onResult(report)
+            }
+        }
+    }
+
     fun inspectStatus(context: Context): DiagnosticReport {
         val pm = context.packageManager
         val pkgName = context.packageName
@@ -760,7 +773,7 @@ object AndroidAutoManager {
     /**
      * TEK TIKLA SHIZUKU KURULUM VE ANDROID AUTO AKTİVASYON SİHİRBAZI:
      * 1. Shizuku bağlantısını ve yetkisini kontrol eder (yoksa izin ister).
-     * 2. CarBrowserService ve CarBrowserActivity bileşenlerini aktif eder.
+     * 2. CarBrowserService bileşenini aktif eder.
      * 3. Uygulamanın kurulum kaynağını Google Play Store (com.android.vending) olarak ayarlar.
      *    Eğer Android 14+ mevcut yükleyici sertifikası nedeniyle doğrudan değişikliği reddederse,
      *    APK'yı Shizuku üzerinden Google Play Store kimliğiyle (-i com.android.vending) yeniden kaydeder.
@@ -811,7 +824,7 @@ object AndroidAutoManager {
             val pkg = context.packageName
 
             try {
-                // 1. Yerel PackageManager üzerinden CarBrowserService ve CarBrowserActivity'yi zorunlu aktif et
+                // 1. Yerel PackageManager üzerinden CarBrowserService projeksiyon servisini zorunlu aktif et
                 try {
                     val pm = context.packageManager
                     pm.setComponentEnabledSetting(
@@ -819,12 +832,7 @@ object AndroidAutoManager {
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                         PackageManager.DONT_KILL_APP
                     )
-                    pm.setComponentEnabledSetting(
-                        ComponentName(context, CarBrowserActivity::class.java),
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                        PackageManager.DONT_KILL_APP
-                    )
-                    logs.add("✔ Android Auto Projection servisleri aktif edildi.")
+                    logs.add("✔ Android Auto Projection servisi aktif edildi.")
                 } catch (_: Exception) {
                 }
 
@@ -839,8 +847,10 @@ object AndroidAutoManager {
                     append("pm set-installer $pkg $PLAY_STORE_PACKAGE 2>/dev/null; ")
                     append("cmd package set-installer $pkg $PLAY_STORE_PACKAGE 2>/dev/null; ")
                     append("pm enable $pkg/${CarBrowserService::class.java.name} 2>/dev/null; ")
-                    append("pm enable $pkg/${CarBrowserActivity::class.java.name} 2>/dev/null; ")
                     append("pm grant $pkg android.permission.RECORD_AUDIO 2>/dev/null; ")
+                    append("pm grant $pkg android.permission.BLUETOOTH_CONNECT 2>/dev/null; ")
+                    append("pm grant $pkg android.permission.ACCESS_COARSE_LOCATION 2>/dev/null; ")
+                    append("pm grant $pkg android.permission.ACCESS_FINE_LOCATION 2>/dev/null; ")
                     append("appops set $pkg RECORD_AUDIO allow 2>/dev/null; ")
                     append("appops set $pkg PROJECT_MEDIA allow 2>/dev/null; ")
                     append("appops set $pkg SYSTEM_ALERT_WINDOW allow 2>/dev/null; ")
@@ -1181,17 +1191,23 @@ object AndroidAutoManager {
                 session.setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
                         mainHandler.post {
-                            if (RadioPlayerEngine.isRadioSessionActive()) {
-                                RadioPlayerEngine.resume(appCtx)
-                            } else {
-                                mediaSessionListener?.onPlay()
+                            when {
+                                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.resume(appCtx)
+                                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.resume(appCtx)
+                                else -> mediaSessionListener?.onPlay()
                             }
                         }
                     }
 
                     override fun onPause() {
                         mainHandler.post {
-                            if (RadioPlayerEngine.isRadioSessionActive()) {
+                            if (LocalMusicPlayerManager.isMusicSessionActive()) {
+                                if (LocalMusicPlayerManager.isWithinActivityTransitionWindow()) {
+                                    ensureDrivingMediaSessionActive(appCtx)
+                                } else {
+                                    LocalMusicPlayerManager.pause(appCtx)
+                                }
+                            } else if (RadioPlayerEngine.isRadioSessionActive()) {
                                 if (RadioPlayerEngine.isWithinActivityTransitionWindow()) {
                                     // Android Auto ana ekranına (navigasyona) geçiş esnasında gelen
                                     // otomatik duraklatma sinyallerini yoksay
@@ -1207,27 +1223,33 @@ object AndroidAutoManager {
 
                     override fun onSkipToNext() {
                         mainHandler.post {
-                            if (RadioPlayerEngine.isRadioSessionActive()) {
-                                RadioPlayerEngine.nextStation(appCtx)
-                            } else {
-                                mediaSessionListener?.onSkipToNext()
+                            when {
+                                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.nextTrack(appCtx)
+                                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.nextStation(appCtx)
+                                else -> mediaSessionListener?.onSkipToNext()
                             }
                         }
                     }
 
                     override fun onSkipToPrevious() {
                         mainHandler.post {
-                            if (RadioPlayerEngine.isRadioSessionActive()) {
-                                RadioPlayerEngine.prevStation(appCtx)
-                            } else {
-                                mediaSessionListener?.onSkipToPrevious()
+                            when {
+                                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.prevTrack(appCtx)
+                                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.prevStation(appCtx)
+                                else -> mediaSessionListener?.onSkipToPrevious()
                             }
                         }
                     }
 
                     override fun onStop() {
                         mainHandler.post {
-                            if (RadioPlayerEngine.isRadioSessionActive()) {
+                            if (LocalMusicPlayerManager.isMusicSessionActive()) {
+                                if (isDriveBypassEnabled(appCtx) || LocalMusicPlayerManager.isWithinActivityTransitionWindow()) {
+                                    ensureDrivingMediaSessionActive(appCtx)
+                                } else {
+                                    LocalMusicPlayerManager.pause(appCtx)
+                                }
+                            } else if (RadioPlayerEngine.isRadioSessionActive()) {
                                 if (isDriveBypassEnabled(appCtx) || RadioPlayerEngine.isWithinActivityTransitionWindow()) {
                                     ensureDrivingMediaSessionActive(appCtx)
                                 } else {
@@ -1243,6 +1265,10 @@ object AndroidAutoManager {
             }
 
             val session = activeMediaSession ?: return
+            val sig = "$lastMediaTitle|$lastMediaArtist|$lastMediaAlbum|$lastIsPlaying"
+            if (session.isActive && sig == lastAppliedSessionSignature) {
+                return
+            }
 
             val metadata = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, lastMediaTitle)
@@ -1268,6 +1294,7 @@ object AndroidAutoManager {
 
             session.setPlaybackState(playbackState)
             session.isActive = true
+            lastAppliedSessionSignature = sig
         } catch (_: Throwable) {
         }
     }
@@ -1343,6 +1370,7 @@ object AndroidAutoManager {
         } catch (_: Exception) {
         }
         activeMediaSession = null
+        lastAppliedSessionSignature = ""
     }
 
     /**

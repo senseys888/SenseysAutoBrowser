@@ -14,7 +14,6 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyCharacterMap
@@ -30,6 +29,7 @@ import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -70,10 +70,18 @@ class BrowserController(
         const val RADIO_BASE_URL = "https://senseys.auto.local/radio"
         const val RADIO_WEB_URL = "https://senseys-music.vercel.app/radio"
         const val SETTINGS_BASE_URL = "https://senseys.auto.local/settings"
+        const val WELCOME_BASE_URL = "https://senseys.auto.local/welcome"
+        const val GEMINI_BASE_URL = "https://senseys.auto.local/gemini"
+        const val CHATGPT_BASE_URL = "https://senseys.auto.local/chatgpt"
+        const val APPS_BASE_URL = "https://senseys.auto.local/apps"
+        const val MUSIC_BASE_URL = "https://senseys.auto.local/music"
         const val URL_YOUTUBE = "https://m.youtube.com"
         const val URL_YOUTUBE_MUSIC = "https://music.youtube.com"
         const val URL_GOOGLE = "https://www.google.com"
         const val URL_LIVE_TV = "https://m.youtube.com/results?search_query=canl%C4%B1+tv+izle+hd"
+
+        private const val PREFS_UI = "senseys_browser_ui_prefs"
+        private const val KEY_VIDEO_FIT_MODE = "video_object_fit_mode" // "fill" | "cover" | "contain"
 
         fun isRadioUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -158,12 +166,18 @@ class BrowserController(
                 window.addEventListener('mousedown', markUserTouch, true);
                 window.addEventListener('click', markUserTouch, true);
 
-                // 5. YouTube'da videoya tıklandığında (/watch?v=...) oynatıcı kontrollerini (#player-control-overlay)
-                // kapatmadan tam ekran görünüm uygula ve sağ üstteki 🏠 + ✕ butonları için güvenli boşluk bırak.
+                // 5. YouTube'da videoya ilk tıklandığında standart büyüklükte oynat; kullanıcı menüden veya ⛶ ile
+                // Ekrana Sığdır / Tam Doldur / Yakınlaştır seçtiğinde tam ekran görünüm uygula ve sol üst butonlar için boşluk bırak.
+                window.__senseysVideoFitMode = window.__senseysVideoFitMode || 'contain';
+
                 function ensureNativeFsSafePaddingStyle() {
-                    if (document.getElementById('__senseys_native_fs_safe_style')) return;
-                    var s = document.createElement('style');
-                    s.id = '__senseys_native_fs_safe_style';
+                    var fit = window.__senseysVideoFitMode || 'contain';
+                    var s = document.getElementById('__senseys_native_fs_safe_style');
+                    if (!s) {
+                        s = document.createElement('style');
+                        s.id = '__senseys_native_fs_safe_style';
+                        (document.head || document.documentElement).appendChild(s);
+                    }
                     s.textContent =
                         'html.senseys-native-fs ytm-mobile-topbar-renderer, ' +
                         'html.senseys-native-fs #header-bar, ' +
@@ -172,15 +186,132 @@ class BrowserController(
                         'html.senseys-native-fs .m3u-dialog-header, ' +
                         'html.senseys-native-fs .player-controls-top, ' +
                         'html.senseys-native-fs .ytp-chrome-top { ' +
-                        '  padding-right: 112px !important; box-sizing: border-box !important; ' +
+                        '  padding-left: 205px !important; box-sizing: border-box !important; ' +
+                        '} ' +
+                        ':fullscreen, :-webkit-full-screen, ' +
+                        ':fullscreen .html5-video-player, :-webkit-full-screen .html5-video-player, ' +
+                        ':fullscreen .html5-video-container, :-webkit-full-screen .html5-video-container { ' +
+                        '  position: fixed !important; inset: 0px !important; top: 0px !important; left: 0px !important; right: 0px !important; bottom: 0px !important; ' +
+                        '  width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; ' +
+                        '  max-width: 100% !important; max-height: 100% !important; margin: 0px !important; padding: 0px !important; ' +
+                        '  transform: none !important; background: #000 !important; ' +
+                        '} ' +
+                        ':fullscreen video, :-webkit-full-screen video, video:fullscreen, video:-webkit-full-screen { ' +
+                        '  position: fixed !important; inset: 0px !important; top: 0px !important; left: 0px !important; right: 0px !important; bottom: 0px !important; ' +
+                        '  width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; ' +
+                        '  max-width: 100% !important; max-height: 100% !important; margin: 0px !important; padding: 0px !important; ' +
+                        '  transform: none !important; object-fit: ' + fit + ' !important; background: #000 !important; ' +
+                        '} ' +
+                        ':fullscreen #cinematic, :fullscreen .ytp-cinematic-container, :fullscreen ytm-cinematic-container-renderer, ' +
+                        ':-webkit-full-screen #cinematic, :-webkit-full-screen .ytp-cinematic-container { ' +
+                        '  display: none !important; ' +
                         '}';
-                    (document.head || document.documentElement).appendChild(s);
                 }
                 ensureNativeFsSafePaddingStyle();
+
+                function isNativeDomFullscreenActive() {
+                    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+                }
+
+                function applySingleVideoFullViewport(v) {
+                    if (!v) return;
+                    var href = window.location.href || '';
+                    if (href.indexOf('senseys.auto.local') !== -1) return;
+                    var isShorts = href.indexOf('youtube.com/shorts/') !== -1;
+                    var baseFit = window.__senseysVideoFitMode || 'contain';
+                    var isVertical = isShorts || (v.videoWidth > 0 && v.videoHeight > v.videoWidth * 1.15);
+                    var effectiveFit = (isVertical && baseFit === 'fill') ? 'contain' : baseFit;
+
+                    v.__senseysApplyingStyle = true;
+                    try {
+                        v.style.setProperty('position', 'fixed', 'important');
+                        v.style.setProperty('inset', '0px', 'important');
+                        v.style.setProperty('top', '0px', 'important');
+                        v.style.setProperty('left', '0px', 'important');
+                        v.style.setProperty('right', '0px', 'important');
+                        v.style.setProperty('bottom', '0px', 'important');
+                        v.style.setProperty('width', '100%', 'important');
+                        v.style.setProperty('height', '100%', 'important');
+                        v.style.setProperty('min-width', '100%', 'important');
+                        v.style.setProperty('min-height', '100%', 'important');
+                        v.style.setProperty('max-width', '100%', 'important');
+                        v.style.setProperty('max-height', '100%', 'important');
+                        v.style.setProperty('margin', '0px', 'important');
+                        v.style.setProperty('padding', '0px', 'important');
+                        v.style.setProperty('transform', 'none', 'important');
+                        v.style.setProperty('object-fit', effectiveFit, 'important');
+                    } finally {
+                        setTimeout(function() { v.__senseysApplyingStyle = false; }, 0);
+                    }
+                }
+
+                function attachVideoStyleGuard(v) {
+                    if (!v || v.__senseysStyleGuardAttached) return;
+                    v.__senseysStyleGuardAttached = true;
+                    try {
+                        var obs = new MutationObserver(function() {
+                            if (v.__senseysApplyingStyle) return;
+                            if (window.__senseysCssFullscreenActive || isNativeDomFullscreenActive()) {
+                                applySingleVideoFullViewport(v);
+                            }
+                        });
+                        obs.observe(v, { attributes: true, attributeFilter: ['style'] });
+                    } catch (e) {}
+                }
+
+                function enforceVideoElementFullViewport() {
+                    var activeFs = !!(window.__senseysCssFullscreenActive || isNativeDomFullscreenActive());
+                    var vids = document.querySelectorAll('#movie_player video, video.html5-main-video, video.video-stream, ytm-player video, video');
+                    for (var i = 0; i < vids.length; i++) {
+                        attachVideoStyleGuard(vids[i]);
+                        if (activeFs) {
+                            applySingleVideoFullViewport(vids[i]);
+                        }
+                    }
+                }
+                window.__senseysForceNativeFsVideoFix = enforceVideoElementFullViewport;
+
+                function onDomFullscreenChanged() {
+                    ensureNativeFsSafePaddingStyle();
+                    if (isNativeDomFullscreenActive() || window.__senseysCssFullscreenActive) {
+                        enforceVideoElementFullViewport();
+                        setTimeout(enforceVideoElementFullViewport, 120);
+                        setTimeout(enforceVideoElementFullViewport, 350);
+                    } else {
+                        clearVideoElementInlineOverrides();
+                    }
+                }
+                document.addEventListener('fullscreenchange', onDomFullscreenChanged, true);
+                document.addEventListener('webkitfullscreenchange', onDomFullscreenChanged, true);
+
+                function clearVideoElementInlineOverrides() {
+                    var vids = document.querySelectorAll('#movie_player video, video.html5-main-video, video.video-stream, ytm-player video, video');
+                    for (var i = 0; i < vids.length; i++) {
+                        var v = vids[i];
+                        if ((window.location.href || '').indexOf('senseys.auto.local') !== -1) continue;
+                        v.style.removeProperty('position');
+                        v.style.removeProperty('inset');
+                        v.style.removeProperty('top');
+                        v.style.removeProperty('left');
+                        v.style.removeProperty('right');
+                        v.style.removeProperty('bottom');
+                        v.style.removeProperty('width');
+                        v.style.removeProperty('height');
+                        v.style.removeProperty('min-width');
+                        v.style.removeProperty('min-height');
+                        v.style.removeProperty('max-width');
+                        v.style.removeProperty('max-height');
+                        v.style.removeProperty('margin');
+                        v.style.removeProperty('padding');
+                        v.style.removeProperty('transform');
+                        v.style.removeProperty('object-fit');
+                    }
+                }
 
                 function applyCssVideoFullscreen(enable) {
                     window.__senseysCssFullscreenActive = !!enable;
                     ensureNativeFsSafePaddingStyle();
+                    var fit = window.__senseysVideoFitMode || 'contain';
                     var styleEl = document.getElementById('__senseys_video_fs_style');
                     if (enable) {
                         if (!styleEl) {
@@ -189,41 +320,74 @@ class BrowserController(
                             (document.head || document.documentElement).appendChild(styleEl);
                         }
                         styleEl.textContent =
-                            'html, body { overflow: hidden !important; background: #000 !important; } ' +
-                            '#player-container-id, #player, ytm-player { ' +
-                            '  position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; ' +
-                            '  width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; ' +
-                            '  z-index: 99990 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; ' +
+                            'html, body { width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #000 !important; } ' +
+                            'html, body, ytm-app, #app, .page-container, ytm-watch, .watch-main-col, .watch-below-the-player, ' +
+                            '.player-container-sticky-placeholder, .player-container-parent, ytd-app, ytd-watch-flexy, #shorts-container { ' +
+                            '  transform: none !important; -webkit-transform: none !important; contain: none !important; ' +
+                            '  will-change: auto !important; filter: none !important; perspective: none !important; ' +
                             '} ' +
-                            '#movie_player, .html5-video-player, .html5-video-container, video.html5-main-video { ' +
-                            '  width: 100% !important; height: 100% !important; max-width: 100vw !important; max-height: 100vh !important; ' +
-                            '  left: 0 !important; top: 0 !important; object-fit: contain !important; background: #000 !important; ' +
+                            '#player-container-id, .player-container, #player, ytm-player, .player-size, #player-cinematic-container, ' +
+                            '#movie_player, .html5-video-player, .html5-video-container, #shorts-player { ' +
+                            '  position: fixed !important; inset: 0px !important; top: 0px !important; left: 0px !important; right: 0px !important; bottom: 0px !important; ' +
+                            '  width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; ' +
+                            '  max-width: 100% !important; max-height: 100% !important; ' +
+                            '  z-index: 99990 !important; background: #000 !important; margin: 0px !important; padding: 0px !important; padding-bottom: 0px !important; ' +
+                            '  transform: none !important; ' +
                             '} ' +
-                            '#player-control-overlay, ytm-custom-control, .player-controls-content, .ytp-chrome-bottom { ' +
+                            '#movie_player video, video.html5-main-video, video.video-stream, ytm-player video { ' +
+                            '  position: fixed !important; inset: 0px !important; top: 0px !important; left: 0px !important; right: 0px !important; bottom: 0px !important; ' +
+                            '  width: 100% !important; height: 100% !important; min-width: 100% !important; min-height: 100% !important; ' +
+                            '  max-width: 100% !important; max-height: 100% !important; ' +
+                            '  margin: 0px !important; padding: 0px !important; transform: none !important; ' +
+                            '  object-fit: ' + fit + ' !important; background: #000 !important; z-index: 99991 !important; ' +
+                            '} ' +
+                            '#cinematic, .ytp-cinematic-container, ytm-cinematic-container-renderer, #cinematic-container { display: none !important; } ' +
+                            '#player-control-overlay, ytm-custom-control, .player-controls-content, .ytp-chrome-bottom, .ytp-chrome-top { ' +
+                            '  position: fixed !important; left: 0 !important; right: 0 !important; ' +
                             '  z-index: 100010 !important; pointer-events: auto !important; ' +
                             '} ' +
+                            '#player-control-overlay { inset: 0 !important; width: 100vw !important; height: 100vh !important; } ' +
                             '.player-controls-top, .ytp-chrome-top, .reel-player-header-renderer { ' +
-                            '  padding-right: 112px !important; box-sizing: border-box !important; ' +
+                            '  padding-left: 205px !important; box-sizing: border-box !important; ' +
                             '} ' +
-                            'ytm-mobile-topbar-renderer, #header-bar, ytd-masthead { display: none !important; }';
+                            'ytm-mobile-topbar-renderer, #header-bar, ytd-masthead, ytm-pivot-bar-renderer { display: none !important; } ' +
+                            'ytm-single-column-watch-next-results-renderer, #related, #comments, #secondary { visibility: hidden !important; pointer-events: none !important; }';
+                        enforceVideoElementFullViewport();
+                        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                        setTimeout(function() {
+                            enforceVideoElementFullViewport();
+                            try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                        }, 250);
                     } else {
                         if (styleEl && styleEl.parentNode) {
                             styleEl.parentNode.removeChild(styleEl);
                         }
+                        clearVideoElementInlineOverrides();
+                        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
                     }
                 }
                 window.__senseysSetCssVideoFullscreen = applyCssVideoFullscreen;
+                window.__senseysSetVideoFitMode = function(mode) {
+                    window.__senseysVideoFitMode = mode || 'contain';
+                    ensureNativeFsSafePaddingStyle();
+                    if (window.__senseysCssFullscreenActive || isNativeDomFullscreenActive()) {
+                        applyCssVideoFullscreen(window.__senseysCssFullscreenActive);
+                        enforceVideoElementFullViewport();
+                    }
+                    if (typeof window.__onNativeTvFitModeChanged === 'function') {
+                        window.__onNativeTvFitModeChanged(window.__senseysVideoFitMode);
+                    }
+                };
 
                 function syncYoutubeWatchLayout() {
                     try {
                         var href = window.location.href || '';
                         var isWatchPage = (href.indexOf('youtube.com/watch') !== -1 || href.indexOf('youtube.com/shorts/') !== -1);
 
-                        if (isWatchPage && window.__senseysAutoFullscreenDoneForUrl !== href) {
-                            window.__senseysAutoFullscreenDoneForUrl = href;
-                            applyCssVideoFullscreen(true);
-                        } else if (!isWatchPage && window.__senseysCssFullscreenActive) {
-                            window.__senseysAutoFullscreenDoneForUrl = '';
+                        // Videoya ilk tıklandığında standart büyüklükte başlar; sadece kullanıcı tam ekran / sığdır seçtiyse korur.
+                        if (isWatchPage && window.__senseysCssFullscreenActive) {
+                            enforceVideoElementFullViewport();
+                        } else if (!isWatchPage && window.__senseysCssFullscreenActive && href.indexOf('youtube.com') !== -1) {
                             applyCssVideoFullscreen(false);
                             if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.onYoutubeWatchEnded === 'function') {
                                 window.SenseysMediaBridge.onYoutubeWatchEnded();
@@ -262,7 +426,7 @@ class BrowserController(
                 for (var j = 0; j < existingVideos.length; j++) { hookMediaEvents(existingVideos[j]); }
                 document.addEventListener('play', function(e) { hookMediaEvents(e.target); }, true);
 
-                setInterval(syncYoutubeWatchLayout, 700);
+                setInterval(syncYoutubeWatchLayout, 350);
             })();
         """.trimIndent()
     }
@@ -271,12 +435,24 @@ class BrowserController(
     private val btnMenu: Button = rootView.findViewById(R.id.btnMenu)
     private val btnTopHome: Button = rootView.findViewById(R.id.btnTopHome)
     private val btnHome: Button = rootView.findViewById(R.id.btnHome)
+    private val btnCustomizeHome: Button = rootView.findViewById(R.id.btnCustomizeHome)
     private val btnBack: Button = rootView.findViewById(R.id.btnBack)
     private val btnYoutube: Button = rootView.findViewById(R.id.btnYoutube)
+    private val tvMenuVideoModeTitle: TextView = rootView.findViewById(R.id.tvMenuVideoModeTitle)
+    private val btnMenuVideoStandard: Button = rootView.findViewById(R.id.btnMenuVideoStandard)
+    private val btnMenuVideoContain: Button = rootView.findViewById(R.id.btnMenuVideoContain)
+    private val btnMenuVideoFill: Button = rootView.findViewById(R.id.btnMenuVideoFill)
+    private val btnMenuVideoCover: Button = rootView.findViewById(R.id.btnMenuVideoCover)
     private val btnYtMusic: Button = rootView.findViewById(R.id.btnYtMusic)
     private val btnChrome: Button = rootView.findViewById(R.id.btnChrome)
+    private val btnGeminiAi: Button = rootView.findViewById(R.id.btnGeminiAi)
+    private val btnChatGptAi: Button = rootView.findViewById(R.id.btnChatGptAi)
+    private val btnAddCurrentFavorite: Button = rootView.findViewById(R.id.btnAddCurrentFavorite)
+    private val btnPhoneApps: Button = rootView.findViewById(R.id.btnPhoneApps)
     private val btnLiveTv: Button = rootView.findViewById(R.id.btnLiveTv)
+    private val btnLocalMusic: Button = rootView.findViewById(R.id.btnLocalMusic)
     private val btnRadio: Button = rootView.findViewById(R.id.btnRadio)
+    private val btnWelcomeMessage: Button = rootView.findViewById(R.id.btnWelcomeMessage)
     private val btnSettings: Button = rootView.findViewById(R.id.btnSettings)
     private val tvMenuAaStatus: TextView = rootView.findViewById(R.id.tvMenuAaStatus)
     private val tvEqActivePreset: TextView = rootView.findViewById(R.id.tvEqActivePreset)
@@ -314,8 +490,15 @@ class BrowserController(
     private val mirrorSurfaceView: SurfaceView = rootView.findViewById(R.id.mirrorSurfaceView)
     private val mirrorImageView: ImageView = rootView.findViewById(R.id.mirrorImageView)
     private val fullscreenOverlayControls: View = rootView.findViewById(R.id.fullscreenOverlayControls)
+    private val btnVideoFitMode: Button = rootView.findViewById(R.id.btnVideoFitMode)
     private val btnFullscreenHome: Button = rootView.findViewById(R.id.btnFullscreenHome)
     private val btnExitFullscreen: Button = rootView.findViewById(R.id.btnExitFullscreen)
+    private val mirrorOverlayControls: View = rootView.findViewById(R.id.mirrorOverlayControls)
+    private val btnMirrorHome: Button = rootView.findViewById(R.id.btnMirrorHome)
+    private val btnMirrorAppsList: Button = rootView.findViewById(R.id.btnMirrorAppsList)
+    private val btnMirrorPhoneBack: Button = rootView.findViewById(R.id.btnMirrorPhoneBack)
+    private val btnMirrorPhoneHome: Button = rootView.findViewById(R.id.btnMirrorPhoneHome)
+    private val btnMirrorPocketDim: Button = rootView.findViewById(R.id.btnMirrorPocketDim)
     private val inAppKeyboard: LinearLayout = rootView.findViewById(R.id.inAppKeyboard)
     private val btnKbTargetToggle: Button = rootView.findViewById(R.id.btnKbTargetToggle)
     private val btnKbClear: Button = rootView.findViewById(R.id.btnKbClear)
@@ -337,10 +520,9 @@ class BrowserController(
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceListening: Boolean = false
     private var activeVoiceHint: String = ""
-    private var ttsEngine: TextToSpeech? = null
-    private var isTtsReady: Boolean = false
     private var pendingLiveTvChannelId: String? = null
     private var pendingLiveTvChannelQuery: String? = null
+    private var isKeyboardKeysBuilt: Boolean = false
     private val letterButtons = mutableListOf<Button>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val defaultVideoPosterBitmap: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
@@ -365,26 +547,57 @@ class BrowserController(
     }
 
     private val projectionStateListener: () -> Unit = {
-        if (ScreenMirrorService.isPhoneStreamReceiving()) {
-            // Telefondan araca canlı görüntü akışı başladı -> doğrudan araç ekranında göster!
-            isWaitingForMirrorPermission = false
-            isMirrorModeActive = true
-            progressBar.visibility = View.GONE
-            webView.keepMediaAlive = false
-            webView.forcePauseForMirroring()
-            webView.visibility = View.GONE
-            mirrorSurfaceView.visibility = View.GONE
-            mirrorImageView.visibility = View.VISIBLE
-            setUiFullscreen(true)
-            urlInput.setText("📱 Telefon Ekranı Yansıtılıyor (${ScreenMirrorService.getConnectedPhoneIp() ?: "Bağlı"})")
+        if (ScreenMirrorService.isPhoneStreamReceiving() || (isMirrorModeActive && ScreenMirrorService.isLocalMirrorReady())) {
+            enterInteractiveMirrorView()
         } else if (isMirrorModeActive || isWaitingForMirrorPermission) {
-            // Telefon bağlantısı kesildiyse veya durum güncellendiyse bilgi ekranını yenile
             if (mirrorImageView.visibility == View.VISIBLE) {
                 mirrorImageView.visibility = View.GONE
+                mirrorOverlayControls.visibility = View.GONE
                 webView.visibility = View.VISIBLE
                 setUiFullscreen(false)
             }
-            refreshMirrorHubPage()
+            if (webView.url?.startsWith(APPS_BASE_URL) != true) {
+                refreshMirrorHubPage()
+            }
+        }
+    }
+
+    private val mirrorAppSessionListener: (String?) -> Unit = { _ ->
+        enterInteractiveMirrorView()
+    }
+
+    private fun enterInteractiveMirrorView() {
+        isWaitingForMirrorPermission = false
+        isMirrorModeActive = true
+        progressBar.visibility = View.GONE
+        webView.keepMediaAlive = false
+        webView.forcePauseForMirroring()
+        webView.visibility = View.GONE
+        mirrorSurfaceView.visibility = View.GONE
+        mirrorImageView.visibility = View.VISIBLE
+        topBar.visibility = View.GONE
+        inAppKeyboard.visibility = View.GONE
+        fullscreenOverlayControls.visibility = View.GONE
+        mirrorOverlayControls.visibility = View.VISIBLE
+        mirrorOverlayControls.bringToFront()
+        updateMirrorPocketDimButtonUi()
+        (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
+        val appLabel = PhoneAppsManager.getActiveMirroredAppLabel(rootView.context)
+        urlInput.setText("📱 $appLabel Yansıtılıyor")
+    }
+
+    private fun updateMirrorPocketDimButtonUi() {
+        val dimOn = PhoneAppsManager.isPocketDimEnabled(rootView.context)
+        if (dimOn) {
+            btnMirrorPocketDim.text = "🔆 Ekran Karartıldı"
+            btnMirrorPocketDim.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#DD00695C"))
+            btnMirrorPocketDim.setTextColor(Color.parseColor("#69F0AE"))
+        } else {
+            btnMirrorPocketDim.text = "🌑 Cep Modu"
+            btnMirrorPocketDim.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#DD37474F"))
+            btnMirrorPocketDim.setTextColor(Color.parseColor("#FFD54F"))
         }
     }
 
@@ -412,6 +625,733 @@ class BrowserController(
         @android.webkit.JavascriptInterface
         fun onYoutubeWatchEnded() {
             controller.onYoutubeWatchEndedFromJs()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun getVideoFitMode(): String {
+            return controller.getVideoFitMode()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun cycleVideoFitMode(): String {
+            val next = controller.cycleVideoFitMode()
+            return next
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setImmersiveFullscreen(enabled: Boolean) {
+            controller.mainHandler.post {
+                (controller.rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(enabled)
+            }
+        }
+    }
+
+    private fun buildWelcomeStateJsonObject(ctx: Context): JSONObject {
+        val weather = SmartWeatherHelper.getWeatherStatusSummary(ctx)
+        return JSONObject().apply {
+            put("enabled", WelcomeVoiceManager.isEnabled(ctx))
+            put("smartTimeGreeting", WelcomeVoiceManager.isSmartTimeGreetingEnabled(ctx))
+            put("userTitle", WelcomeVoiceManager.getUserTitle(ctx))
+            put("greetingTemplate", WelcomeVoiceManager.getGreetingTemplate(ctx))
+            put("defaultGreetingTemplate", WelcomeVoiceManager.DEFAULT_GREETING_TEMPLATE)
+            put("message", WelcomeVoiceManager.getMessage(ctx))
+            put("weatherMasterEnabled", WelcomeVoiceManager.isWeatherMasterEnabled(ctx))
+            put("currentWeather", WelcomeVoiceManager.isCurrentWeatherEnabled(ctx))
+            put("rainForecast", WelcomeVoiceManager.isRainForecastEnabled(ctx))
+            put("dailySummary", WelcomeVoiceManager.isDailySummaryEnabled(ctx))
+            put("triggerMode", WelcomeVoiceManager.getTriggerMode(ctx))
+            put("delaySec", WelcomeVoiceManager.getDelaySeconds(ctx))
+            put("locationMode", weather.locationMode)
+            put("manualCityName", SmartWeatherHelper.getManualCityName(ctx))
+            put("locationLabel", weather.locationLabel)
+            put("hasLocationPermission", weather.hasLocationPermission)
+            put("weatherHasData", weather.hasData)
+            put("weatherTemp", weather.currentTempC?.let { "$it°C" } ?: "")
+            put("weatherDesc", weather.currentDesc ?: "")
+            put("weatherMaxMin", if (weather.maxTempC != null && weather.minTempC != null) "En yüksek ${weather.maxTempC}° / En düşük ${weather.minTempC}°" else "")
+            put("weatherRainNote", weather.rainWarningText ?: "")
+            put("livePreview", SmartWeatherHelper.composeGreetingSpeech(ctx, forPreview = true))
+        }
+    }
+
+    fun onLocationOrWeatherUpdated() {
+        mainHandler.post {
+            val currentUrl = webView.url.orEmpty()
+            if (currentUrl.startsWith(WELCOME_BASE_URL) || currentUrl.startsWith(SETTINGS_BASE_URL)) {
+                val jsonStr = buildWelcomeStateJsonObject(rootView.context).toString()
+                val quoted = JSONObject.quote(jsonStr)
+                webView.evaluateJavascript(
+                    "if(typeof window.__onNativeWelcomeStateUpdated==='function'){window.__onNativeWelcomeStateUpdated($quoted);}",
+                    null
+                )
+            }
+        }
+    }
+
+    class WelcomeBridge(private val controller: BrowserController) {
+        @android.webkit.JavascriptInterface
+        fun getSettingsJson(): String {
+            return controller.buildWelcomeStateJsonObject(controller.rootView.context).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun saveMessage(message: String, showToast: Boolean): String {
+            val ctx = controller.rootView.context
+            val trimmed = message.trim()
+            if (trimmed.isNotEmpty()) {
+                WelcomeVoiceManager.setMessage(ctx, trimmed)
+                if (showToast) {
+                    controller.mainHandler.post {
+                        Toast.makeText(ctx, "✅ Karşılama metni kaydedildi!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else if (showToast) {
+                controller.mainHandler.post {
+                    Toast.makeText(ctx, "⚠️ Lütfen bir metin yazın.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun saveGreetingTemplate(template: String, userTitle: String, showToast: Boolean): String {
+            val ctx = controller.rootView.context
+            val trimmed = template.trim()
+            if (trimmed.isNotEmpty()) {
+                WelcomeVoiceManager.setGreetingTemplate(ctx, trimmed)
+                WelcomeVoiceManager.setUserTitle(ctx, userTitle.trim())
+                WelcomeVoiceManager.setSmartTimeGreetingEnabled(ctx, true)
+                if (showToast) {
+                    controller.mainHandler.post {
+                        Toast.makeText(ctx, "✅ Karşılama metni şablonu kaydedildi!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else if (showToast) {
+                controller.mainHandler.post {
+                    Toast.makeText(ctx, "⚠️ Lütfen bir karşılama metni yazın.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun resetGreetingTemplate(): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.resetGreetingTemplate(ctx)
+            controller.mainHandler.post {
+                Toast.makeText(ctx, "🔄 Varsayılan karşılama metni geri yüklendi!", Toast.LENGTH_SHORT).show()
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun saveUserTitle(title: String, showToast: Boolean): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setUserTitle(ctx, title.trim())
+            if (showToast) {
+                controller.mainHandler.post {
+                    Toast.makeText(ctx, "✅ Hitap ismi kaydedildi!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setSmartTimeGreeting(enabled: Boolean): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setSmartTimeGreetingEnabled(ctx, enabled)
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setWeatherMasterEnabled(enabled: Boolean): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setWeatherMasterEnabled(ctx, enabled)
+            if (enabled) {
+                SmartWeatherHelper.refreshWeatherAsync(ctx) {
+                    controller.onLocationOrWeatherUpdated()
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setSmartAddon(addonKey: String, enabled: Boolean): String {
+            val ctx = controller.rootView.context
+            if (enabled) {
+                WelcomeVoiceManager.setWeatherMasterEnabled(ctx, true)
+            }
+            when (addonKey) {
+                "currentWeather" -> WelcomeVoiceManager.setCurrentWeatherEnabled(ctx, enabled)
+                "rainForecast" -> WelcomeVoiceManager.setRainForecastEnabled(ctx, enabled)
+                "dailySummary" -> WelcomeVoiceManager.setDailySummaryEnabled(ctx, enabled)
+            }
+            if (enabled) {
+                SmartWeatherHelper.refreshWeatherAsync(ctx) {
+                    controller.onLocationOrWeatherUpdated()
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun testSpeak(customDraft: String, userTitleDraft: String) {
+            testSpeakFull("", customDraft, userTitleDraft)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun testSpeakFull(templateDraft: String, customDraft: String, userTitleDraft: String) {
+            val ctx = controller.rootView.context
+            if (WelcomeVoiceManager.isSmartTimeGreetingEnabled(ctx)) {
+                WelcomeVoiceManager.setUserTitle(ctx, userTitleDraft.trim())
+                if (templateDraft.trim().isNotEmpty()) {
+                    WelcomeVoiceManager.setGreetingTemplate(ctx, templateDraft.trim())
+                }
+            } else if (customDraft.trim().isNotEmpty()) {
+                WelcomeVoiceManager.setMessage(ctx, customDraft.trim())
+            }
+            WelcomeVoiceManager.speakComposedGreetingNow(ctx, isManualTest = true) { _ ->
+                controller.onLocationOrWeatherUpdated()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun stopSpeak() {
+            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun toggleLiveBriefingFromHome(): String {
+            val ctx = controller.rootView.context
+            if (WelcomeVoiceManager.isCurrentlySpeaking()) {
+                WelcomeVoiceManager.stopSpeaking(ctx)
+                return "STOPPED"
+            }
+            WelcomeVoiceManager.speakLiveBriefingNow(
+                context = ctx,
+                onStarted = { spokenText ->
+                    val quoted = JSONObject.quote(spokenText)
+                    controller.webView.evaluateJavascript(
+                        "if(typeof window.__onHomeBriefingState==='function'){window.__onHomeBriefingState('speaking', $quoted);}",
+                        null
+                    )
+                },
+                onFinished = {
+                    controller.webView.evaluateJavascript(
+                        "if(typeof window.__onHomeBriefingState==='function'){window.__onHomeBriefingState('idle', '');}",
+                        null
+                    )
+                }
+            )
+            return "LOADING"
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setEnabled(enabled: Boolean): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setEnabled(ctx, enabled)
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setTriggerMode(mode: String): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setTriggerMode(ctx, mode)
+            if (mode == WelcomeVoiceManager.MODE_BT_OR_CAR) {
+                controller.mainHandler.post {
+                    WelcomeVoiceManager.ensureBluetoothPermissionIfNeeded(ctx as? android.app.Activity)
+                }
+            }
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setDelaySeconds(seconds: Int): String {
+            val ctx = controller.rootView.context
+            WelcomeVoiceManager.setDelaySeconds(ctx, seconds)
+            return controller.buildWelcomeStateJsonObject(ctx).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun selectAutoLocation() {
+            val ctx = controller.rootView.context
+            SmartWeatherHelper.setLocationMode(ctx, SmartWeatherHelper.LOC_MODE_AUTO)
+            controller.mainHandler.post {
+                if (!SmartWeatherHelper.hasLocationPermission(ctx)) {
+                    SmartWeatherHelper.requestLocationPermission(ctx as? android.app.Activity)
+                }
+                SmartWeatherHelper.refreshWeatherAsync(ctx, force = true) {
+                    controller.onLocationOrWeatherUpdated()
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun refreshWeatherNow() {
+            val ctx = controller.rootView.context
+            SmartWeatherHelper.refreshWeatherAsync(ctx, force = true) {
+                controller.onLocationOrWeatherUpdated()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun searchAndSetCity(cityQuery: String) {
+            searchAndSetCityWithProvince(cityQuery, "")
+        }
+
+        @android.webkit.JavascriptInterface
+        fun searchAndSetCityWithProvince(cityQuery: String, provinceName: String) {
+            val ctx = controller.rootView.context
+            SmartWeatherHelper.searchAndSaveManualCity(ctx, cityQuery, provinceName) { res ->
+                controller.mainHandler.post {
+                    if (res.success) {
+                        Toast.makeText(ctx, "📍 Konum ayarlandı: ${res.displayName}", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(ctx, "⚠️ ${res.errorMessage ?: "Konum bulunamadı"}", Toast.LENGTH_SHORT).show()
+                    }
+                    controller.onLocationOrWeatherUpdated()
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openInAppKeyboard() {
+            controller.mainHandler.post {
+                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
+                controller.lastFocusedTargetIsUrlBar = false
+                controller.updateTargetIndicatorButton()
+                controller.toggleInAppKeyboard(true)
+            }
+        }
+    }
+
+    class PhoneAppsBridge(private val controller: BrowserController) {
+        @android.webkit.JavascriptInterface
+        fun loadAppsAsync() {
+            val ctx = controller.rootView.context
+            Thread {
+                val jsonStr = PhoneAppsManager.buildAppsStateJson(ctx)
+                val quoted = JSONObject.quote(jsonStr)
+                controller.mainHandler.post {
+                    controller.webView.evaluateJavascript(
+                        "if(typeof window.__onPhoneAppsLoaded==='function'){window.__onPhoneAppsLoaded($quoted);}",
+                        null
+                    )
+                }
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun launchApp(packageName: String, forceMirror: Boolean): String {
+            val ctx = controller.rootView.context
+            val status = PhoneAppsManager.launchAppInBrowserMirror(ctx, packageName, forceMirror)
+            if (status == "WAITING_PERMISSION") {
+                controller.mainHandler.post {
+                    Toast.makeText(
+                        ctx,
+                        "📱 Lütfen telefon ekranında çıkan tek seferlik 'Şimdi Başlat' onayına dokunun.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            return status
+        }
+
+        @android.webkit.JavascriptInterface
+        fun startFullMirror(): String {
+            val ctx = controller.rootView.context
+            return if (ScreenMirrorService.hasPermission()) {
+                PhoneAppsManager.onMirrorPermissionGranted(ctx, null)
+                "MIRROR_STARTED"
+            } else {
+                MirrorPermissionActivity.launchOnPhoneDisplay(ctx, null)
+                controller.mainHandler.post {
+                    Toast.makeText(
+                        ctx,
+                        "📱 Lütfen telefon ekranında çıkan 'Şimdi Başlat' onayına dokunun.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                "WAITING_PERMISSION"
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun togglePin(packageName: String): Boolean {
+            return PhoneAppsManager.togglePinApp(controller.rootView.context, packageName)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setPocketDim(enabled: Boolean): Boolean {
+            val ok = PhoneAppsManager.setPocketDimEnabled(controller.rootView.context, enabled)
+            controller.mainHandler.post {
+                controller.updateMirrorPocketDimButtonUi()
+            }
+            return if (ok) enabled else PhoneAppsManager.isPocketDimEnabled(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openAccessibilitySettings() {
+            PhoneAppsManager.openAccessibilitySettingsOnPhone(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openInAppKeyboard() {
+            controller.mainHandler.post {
+                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
+                controller.lastFocusedTargetIsUrlBar = false
+                controller.updateTargetIndicatorButton()
+                controller.toggleInAppKeyboard(true)
+            }
+        }
+    }
+
+    class GeminiAndFavoritesBridge(private val controller: BrowserController) {
+        @android.webkit.JavascriptInterface
+        fun askQuestion(question: String) {
+            val ctx = controller.rootView.context
+            GeminiVoiceHelper.askGeminiAsync(ctx, question) { res ->
+                controller.mainHandler.post {
+                    val payload = JSONObject().apply {
+                        put("success", res.success)
+                        put("reply", res.replyText)
+                        put("error", res.errorMessage ?: "")
+                        put("history", GeminiVoiceHelper.getHistoryJsonArray())
+                    }.toString()
+                    val quoted = JSONObject.quote(payload)
+                    controller.webView.evaluateJavascript(
+                        "if(typeof window.__onGeminiAnswerReady==='function'){window.__onGeminiAnswerReady($quoted);}",
+                        null
+                    )
+                    if (res.success && res.replyText.isNotBlank()) {
+                        WelcomeVoiceManager.speakNow(
+                            ctx,
+                            res.replyText,
+                            isManualTest = false,
+                            onComplete = {
+                                val curUrl = controller.webView.url.orEmpty()
+                                if (GeminiVoiceHelper.isAutoListenLoopEnabled(ctx) &&
+                                    curUrl.startsWith(GEMINI_BASE_URL)
+                                ) {
+                                    controller.mainHandler.postDelayed({
+                                        controller.startNativeVoiceSearch("gemini_native")
+                                    }, 350L)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun saveApiKey(key: String): String {
+            val ctx = controller.rootView.context
+            GeminiVoiceHelper.setApiKey(ctx, key)
+            controller.mainHandler.post {
+                val msg = if (GeminiVoiceHelper.hasApiKey(ctx)) "✅ Gemini API anahtarı kaydedildi!" else "ℹ️ API anahtarı temizlendi."
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            }
+            return JSONObject().apply {
+                put("hasApiKey", GeminiVoiceHelper.hasApiKey(ctx))
+                put("maskedKey", GeminiVoiceHelper.maskApiKey(GeminiVoiceHelper.getApiKey(ctx)))
+            }.toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun clearConversation() {
+            GeminiVoiceHelper.clearHistory()
+            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setAutoListenLoop(enabled: Boolean) {
+            GeminiVoiceHelper.setAutoListenLoopEnabled(controller.rootView.context, enabled)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setWebAutoSpeak(enabled: Boolean) {
+            GeminiVoiceHelper.setWebAutoSpeakEnabled(controller.rootView.context, enabled)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun speakWebReply(rawReply: String) {
+            val ctx = controller.rootView.context
+            if (!GeminiVoiceHelper.isWebAutoSpeakEnabled(ctx)) return
+            val cleaned = GeminiVoiceHelper.cleanTextForSpeech(rawReply)
+            if (cleaned.isNotEmpty()) {
+                WelcomeVoiceManager.speakNow(ctx, cleaned, isManualTest = false)
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun stopSpeaking() {
+            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openInAppKeyboard() {
+            controller.mainHandler.post {
+                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
+                controller.lastFocusedTargetIsUrlBar = false
+                controller.updateTargetIndicatorButton()
+                controller.toggleInAppKeyboard(true)
+            }
+        }
+
+        // --- Ana Ekran Favori İşlemleri ---
+
+        @android.webkit.JavascriptInterface
+        fun getFavoritesJson(): String {
+            return HomeFavoritesManager.toJsonArrayString(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun addFavorite(title: String, url: String): String {
+            val ctx = controller.rootView.context
+            val added = HomeFavoritesManager.addFavorite(ctx, title, url)
+            if (added != null) {
+                controller.mainHandler.post {
+                    Toast.makeText(ctx, "⭐ \"${added.title}\" ana ekrana eklendi!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return HomeFavoritesManager.toJsonArrayString(ctx)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun removeFavorite(id: String): String {
+            val ctx = controller.rootView.context
+            HomeFavoritesManager.removeFavorite(ctx, id)
+            return HomeFavoritesManager.toJsonArrayString(ctx)
+        }
+
+        // --- Ana Ekran Düzeni Özelleştirme İşlemleri ---
+
+        @android.webkit.JavascriptInterface
+        fun getHomeLayoutJson(): String {
+            return HomeFavoritesManager.buildHomeLayoutJson(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun updateHomeSlot(
+            slotIndex: Int,
+            type: String,
+            customTitle: String,
+            customDesc: String,
+            customUrl: String
+        ): String {
+            val ctx = controller.rootView.context
+            return HomeFavoritesManager.updateHomeSlot(
+                context = ctx,
+                slotIndex = slotIndex,
+                type = type,
+                customTitle = customTitle,
+                customDesc = customDesc,
+                customUrl = customUrl
+            )
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setFavoritesBarVisible(visible: Boolean): String {
+            val ctx = controller.rootView.context
+            return HomeFavoritesManager.setFavoritesBarVisible(ctx, visible)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun resetHomeLayoutToDefault(): String {
+            val ctx = controller.rootView.context
+            val updatedJson = HomeFavoritesManager.resetHomeLayoutToDefault(ctx)
+            controller.mainHandler.post {
+                Toast.makeText(
+                    ctx,
+                    "🔄 Ana ekran varsayılan görünüme döndürüldü!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return updatedJson
+        }
+
+        // --- Tam Ekran Ayarlar Merkezi: Ekolayzer & Video Boyutu Köprüleri ---
+
+        private fun buildEqJson(ctx: Context): String {
+            val bands = SoundEqualizerManager.getBandsDb(ctx)
+            val bandsArr = org.json.JSONArray()
+            for (b in bands) bandsArr.put(b)
+            return JSONObject().apply {
+                put("enabled", SoundEqualizerManager.isEnabled(ctx))
+                put("presetId", SoundEqualizerManager.getCurrentPresetId(ctx))
+                put("bands", bandsArr)
+            }.toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun getEqualizerStateJson(): String {
+            val ctx = controller.rootView.context
+            return buildEqJson(ctx)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun toggleEqualizer(): String {
+            val ctx = controller.rootView.context
+            SoundEqualizerManager.toggleEnabled(ctx)
+            controller.mainHandler.post { controller.refreshEqualizerUi() }
+            return buildEqJson(ctx)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun selectEqualizerPreset(presetId: String): String {
+            val ctx = controller.rootView.context
+            SoundEqualizerManager.selectPreset(ctx, presetId)
+            controller.mainHandler.post { controller.refreshEqualizerUi() }
+            return buildEqJson(ctx)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setEqualizerBand(bandIndex: Int, valueDb: Int): String {
+            val ctx = controller.rootView.context
+            SoundEqualizerManager.setBandLevelDb(ctx, bandIndex, valueDb)
+            controller.mainHandler.post { controller.refreshEqualizerUi() }
+            return buildEqJson(ctx)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun getVideoFitPreference(): String {
+            return if (!controller.isUiFullscreen && controller.customVideoView == null) {
+                val saved = controller.rootView.context
+                    .getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+                    .getString("video_pref_selected_ui", null)
+                saved ?: controller.getVideoFitMode()
+            } else {
+                controller.getVideoFitMode()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setVideoFitPreference(mode: String): String {
+            val ctx = controller.rootView.context
+            val prefs = ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+            if (mode == "standard") {
+                prefs.edit().putString("video_pref_selected_ui", "standard").apply()
+                controller.mainHandler.post {
+                    controller.isAutoYoutubeFullscreen = false
+                    controller.refreshVideoModeMenuUi()
+                    Toast.makeText(ctx, "▢ Video Boyutu: Standart olarak ayarlandı", Toast.LENGTH_SHORT).show()
+                }
+                return "standard"
+            }
+            val cleanFit = when (mode) {
+                "fill", "cover", "contain" -> mode
+                else -> "contain"
+            }
+            prefs.edit()
+                .putString(KEY_VIDEO_FIT_MODE, cleanFit)
+                .putString("video_pref_selected_ui", cleanFit)
+                .apply()
+            controller.mainHandler.post {
+                controller.updateVideoFitButtonUi()
+                controller.refreshVideoModeMenuUi()
+                val label = when (cleanFit) {
+                    "contain" -> "📐 Video Boyutu: Ekrana Sığdır"
+                    "fill" -> "↔ Video Boyutu: Tam Doldur"
+                    else -> "🔍 Video Boyutu: Yakınlaştır"
+                }
+                Toast.makeText(ctx, label, Toast.LENGTH_SHORT).show()
+            }
+            return cleanFit
+        }
+    }
+
+    class ChatGptBridge(private val controller: BrowserController) {
+        @android.webkit.JavascriptInterface
+        fun askQuestion(question: String) {
+            val ctx = controller.rootView.context
+            ChatGptVoiceHelper.askChatGptAsync(ctx, question) { res ->
+                controller.mainHandler.post {
+                    val payload = JSONObject().apply {
+                        put("success", res.success)
+                        put("reply", res.replyText)
+                        put("error", res.errorMessage ?: "")
+                        put("history", ChatGptVoiceHelper.getHistoryJsonArray())
+                    }.toString()
+                    val quoted = JSONObject.quote(payload)
+                    controller.webView.evaluateJavascript(
+                        "if(typeof window.__onChatGptAnswerReady==='function'){window.__onChatGptAnswerReady($quoted);}",
+                        null
+                    )
+                    if (res.success && res.replyText.isNotBlank()) {
+                        WelcomeVoiceManager.speakNow(
+                            ctx,
+                            res.replyText,
+                            isManualTest = false,
+                            onComplete = {
+                                val curUrl = controller.webView.url.orEmpty()
+                                if (ChatGptVoiceHelper.isAutoListenLoopEnabled(ctx) &&
+                                    curUrl.startsWith(CHATGPT_BASE_URL)
+                                ) {
+                                    controller.mainHandler.postDelayed({
+                                        controller.startNativeVoiceSearch("chatgpt_native")
+                                    }, 350L)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun saveApiKey(key: String): String {
+            val ctx = controller.rootView.context
+            ChatGptVoiceHelper.setApiKey(ctx, key)
+            controller.mainHandler.post {
+                val msg = if (ChatGptVoiceHelper.hasApiKey(ctx)) "✅ OpenAI API anahtarı kaydedildi!" else "ℹ️ API anahtarı temizlendi."
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            }
+            return JSONObject().apply {
+                put("hasApiKey", ChatGptVoiceHelper.hasApiKey(ctx))
+                put("maskedKey", ChatGptVoiceHelper.maskApiKey(ChatGptVoiceHelper.getApiKey(ctx)))
+            }.toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun clearConversation() {
+            ChatGptVoiceHelper.clearHistory()
+            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setAutoListenLoop(enabled: Boolean) {
+            ChatGptVoiceHelper.setAutoListenLoopEnabled(controller.rootView.context, enabled)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setWebAutoSpeak(enabled: Boolean) {
+            ChatGptVoiceHelper.setWebAutoSpeakEnabled(controller.rootView.context, enabled)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun speakWebReply(rawReply: String) {
+            val ctx = controller.rootView.context
+            if (!ChatGptVoiceHelper.isWebAutoSpeakEnabled(ctx)) return
+            val cleaned = ChatGptVoiceHelper.cleanTextForSpeech(rawReply)
+            if (cleaned.isNotEmpty()) {
+                WelcomeVoiceManager.speakNow(ctx, cleaned, isManualTest = false)
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun stopSpeaking() {
+            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun openInAppKeyboard() {
+            controller.mainHandler.post {
+                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
+                controller.lastFocusedTargetIsUrlBar = false
+                controller.updateTargetIndicatorButton()
+                controller.toggleInAppKeyboard(true)
+            }
         }
     }
 
@@ -493,17 +1433,18 @@ class BrowserController(
 
     fun onWebMediaStateChanged(title: String, artist: String, album: String, isPlaying: Boolean) {
         mainHandler.post {
-            if (isPlaying && album != "Online Radyo" && RadioPlayerEngine.isRadioSessionActive()) {
-                RadioPlayerEngine.stop(rootView.context)
+            if (isPlaying && album != "Online Radyo") {
+                if (RadioPlayerEngine.isRadioSessionActive()) {
+                    RadioPlayerEngine.stop(rootView.context)
+                }
+                if (LocalMusicPlayerManager.isMusicSessionActive()) {
+                    LocalMusicPlayerManager.stop(rootView.context)
+                }
             }
-            if (!RadioPlayerEngine.isRadioSessionActive() || album == "Online Radyo") {
+            if ((!RadioPlayerEngine.isRadioSessionActive() && !LocalMusicPlayerManager.isMusicSessionActive()) || album == "Online Radyo") {
                 AndroidAutoManager.updateMediaSessionMetadata(rootView.context, title, artist, album, isPlaying)
             }
-            if (album != "Online Radyo" && !RadioPlayerEngine.isRadioSessionActive()) {
-                // YouTube / web medyası için de mediaPlayback ön plan servisini çalıştır.
-                // Aksi halde Android Auto yan ekranına geçildiğinde süreç arka plan önceliğine
-                // düşüyor, WebView renderer'ı kısılıyor ve video/ses periyodik olarak takılıyor.
-                // (Servis, kullanıcı oynatmayı başlattığı anda - uygulama ön plandayken - başlatılır.)
+            if (album != "Online Radyo" && !RadioPlayerEngine.isRadioSessionActive() && !LocalMusicPlayerManager.isMusicSessionActive()) {
                 RadioPlaybackService.startOrUpdate(rootView.context, title, artist, isPlaying)
             }
         }
@@ -521,34 +1462,36 @@ class BrowserController(
         setupTopBarControls()
         setupEqualizerControls()
         setupMirrorSurfaceView()
+        setupMirrorTouchAndOverlayControls()
         setupWebView()
         setupInAppKeyboard()
         AndroidAutoManager.setMediaSessionCallbackListener(mediaSessionCallbackListener)
         AndroidAutoManager.addStateListener(androidAutoStateListener)
+        PhoneAppsManager.addMirrorSessionListener(mirrorAppSessionListener)
         ScreenMirrorService.setFrameListener { bitmap ->
             mirrorImageView.setImageBitmap(bitmap)
-            if (mirrorImageView.visibility != View.VISIBLE) {
-                isWaitingForMirrorPermission = false
-                isMirrorModeActive = true
-                progressBar.visibility = View.GONE
-                webView.keepMediaAlive = false
-                webView.forcePauseForMirroring()
-                webView.visibility = View.GONE
-                mirrorSurfaceView.visibility = View.GONE
-                mirrorImageView.visibility = View.VISIBLE
-                setUiFullscreen(true)
+            if ((isMirrorModeActive || ScreenMirrorService.isPhoneStreamReceiving()) &&
+                mirrorImageView.visibility != View.VISIBLE
+            ) {
+                enterInteractiveMirrorView()
             }
         }
         ScreenMirrorService.addStateListener(projectionStateListener)
-        if (ScreenMirrorService.isCarDevice(rootView.context) || rootView.context is CarBrowserActivity) {
-            ScreenMirrorService.startCarReceiver()
-        }
-        mainHandler.postDelayed(keepAliveRunnable, 1500L)
         if (RadioPlayerEngine.isRadioSessionActive()) {
             loadOnlineRadioHub()
+        } else if (LocalMusicPlayerManager.isMusicSessionActive()) {
+            loadLocalMusicHub()
         } else {
             loadHomeDashboard()
         }
+        // İlk ekran çizimini (Android Auto Projection Surface el sıkışmasını) geciktirmemek için
+        // ağ dinleyicisini ve periyodik bekçiyi ana ekran yüklendikten sonra başlat
+        mainHandler.postDelayed({
+            if (ScreenMirrorService.isCarDevice(rootView.context) || rootView.context is CarBrowserActivity) {
+                ScreenMirrorService.startCarReceiver()
+            }
+        }, 1200L)
+        mainHandler.postDelayed(keepAliveRunnable, 1800L)
     }
 
     private fun setupTopBarControls() {
@@ -587,7 +1530,10 @@ class BrowserController(
         }
 
         btnMenu.setOnClickListener {
-            toggleMenuDrawer()
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadAndroidAutoSettingsHub()
         }
 
         menuScrim.setOnClickListener {
@@ -598,14 +1544,21 @@ class BrowserController(
             closeMenuDrawer()
             exitAllFullscreenModes()
             stopScreenMirroringView()
-            loadHomeDashboard()
+            navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
         }
 
         btnHome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
             stopScreenMirroringView()
-            loadHomeDashboard()
+            navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
+        }
+
+        btnCustomizeHome.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            navigateHomeWithMusicPromptIfNeeded(openCustomize = true)
         }
 
         btnBack.setOnClickListener {
@@ -634,11 +1587,44 @@ class BrowserController(
             startVoiceAssistant()
         }
 
+        btnGeminiAi.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadGeminiVoiceHub()
+        }
+
+        btnChatGptAi.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadChatGptVoiceHub()
+        }
+
+        btnAddCurrentFavorite.setOnClickListener {
+            closeMenuDrawer()
+            pinCurrentPageToHomeFavorites()
+        }
+
+        btnPhoneApps.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadPhoneAppsHub()
+        }
+
         btnLiveTv.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
             stopScreenMirroringView()
             loadLiveTvHub()
+        }
+
+        btnLocalMusic.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadLocalMusicHub()
         }
 
         btnRadio.setOnClickListener {
@@ -648,6 +1634,12 @@ class BrowserController(
             loadOnlineRadioHub()
         }
 
+        btnWelcomeMessage.setOnClickListener {
+            closeMenuDrawer()
+            exitAllFullscreenModes()
+            stopScreenMirroringView()
+            loadWelcomeMessageHub()
+        }
 
         btnSettings.setOnClickListener {
             closeMenuDrawer()
@@ -663,7 +1655,7 @@ class BrowserController(
             loadAndroidAutoSettingsHub()
         }
 
-        updateMenuAaStatusBadge()
+        mainHandler.postDelayed({ updateMenuAaStatusBadge() }, 1800L)
 
         btnVoiceSearch.setOnClickListener {
             closeMenuDrawer()
@@ -685,12 +1677,38 @@ class BrowserController(
         btnFullscreen.setOnClickListener {
             closeMenuDrawer()
             val nextState = !isUiFullscreen
-            setUiFullscreen(nextState)
-            webView.evaluateJavascript(
-                "if (window.__senseysSetCssVideoFullscreen) window.__senseysSetCssVideoFullscreen($nextState);",
-                null
-            )
+            if (nextState) {
+                isAutoYoutubeFullscreen = true
+                setUiFullscreen(true)
+                val fit = JSONObject.quote(getVideoFitMode())
+                webView.evaluateJavascript(
+                    "window.__senseysVideoFitMode=$fit; if (window.__senseysSetCssVideoFullscreen) window.__senseysSetCssVideoFullscreen(true);",
+                    null
+                )
+            } else {
+                exitAllFullscreenModes()
+            }
         }
+
+        btnMenuVideoStandard.setOnClickListener {
+            applyMenuVideoScreenMode("standard")
+        }
+        btnMenuVideoContain.setOnClickListener {
+            applyMenuVideoScreenMode("contain")
+        }
+        btnMenuVideoFill.setOnClickListener {
+            applyMenuVideoScreenMode("fill")
+        }
+        btnMenuVideoCover.setOnClickListener {
+            applyMenuVideoScreenMode("cover")
+        }
+
+        btnVideoFitMode.setOnClickListener {
+            closeMenuDrawer()
+            cycleVideoFitMode()
+        }
+        updateVideoFitButtonUi()
+        refreshVideoModeMenuUi()
 
         btnFullscreenHome.setOnClickListener {
             closeMenuDrawer()
@@ -706,17 +1724,18 @@ class BrowserController(
     }
 
     private fun updateMenuAaStatusBadge() {
-        try {
-            val report = AndroidAutoManager.inspectStatus(rootView.context)
-            val driveText = if (report.driveBypassEnabled) "Sürüşte Çalışma: AKTİF" else "Sürüş: Standart"
-            if (report.isVisibleInAndroidAuto) {
-                tvMenuAaStatus.text = "✅ Android Auto Görünürlüğü Aktif\n🚗 $driveText"
-                tvMenuAaStatus.setTextColor(Color.parseColor("#69F0AE"))
-            } else {
-                tvMenuAaStatus.text = "⚠️ Android Auto Kurulumu Gerekli\n⚙️ Ayarlar için dokunun"
-                tvMenuAaStatus.setTextColor(Color.parseColor("#FFD54F"))
+        AndroidAutoManager.inspectStatusAsync(rootView.context) { report ->
+            try {
+                val driveText = if (report.driveBypassEnabled) "Sürüşte Çalışma: AKTİF" else "Sürüş: Standart"
+                if (report.isVisibleInAndroidAuto) {
+                    tvMenuAaStatus.text = "✅ Android Auto Görünürlüğü Aktif\n🚗 $driveText"
+                    tvMenuAaStatus.setTextColor(Color.parseColor("#69F0AE"))
+                } else {
+                    tvMenuAaStatus.text = "⚠️ Android Auto Kurulumu Gerekli\n⚙️ Ayarlar için dokunun"
+                    tvMenuAaStatus.setTextColor(Color.parseColor("#FFD54F"))
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
     }
 
@@ -852,6 +1871,7 @@ class BrowserController(
         } else {
             updateMenuAaStatusBadge()
             refreshEqualizerUi()
+            refreshVideoModeMenuUi()
             inAppKeyboard.visibility = View.GONE
             menuScrim.visibility = View.VISIBLE
             menuDrawer.visibility = View.VISIBLE
@@ -967,17 +1987,152 @@ class BrowserController(
         )
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupMirrorTouchAndOverlayControls() {
+        val ctx = rootView.context
+
+        btnMirrorHome.setOnClickListener {
+            closeMenuDrawer()
+            stopScreenMirroringView()
+            exitAllFullscreenModes()
+            loadHomeDashboard()
+        }
+
+        btnMirrorAppsList.setOnClickListener {
+            closeMenuDrawer()
+            stopScreenMirroringView()
+            exitAllFullscreenModes()
+            loadPhoneAppsHub()
+        }
+
+        btnMirrorPhoneBack.setOnClickListener {
+            PhoneAppsManager.injectGlobalAction(ctx, "BACK")
+        }
+
+        btnMirrorPhoneHome.setOnClickListener {
+            PhoneAppsManager.injectGlobalAction(ctx, "HOME")
+        }
+
+        btnMirrorPocketDim.setOnClickListener {
+            val nowDim = PhoneAppsManager.togglePocketDimWhileMirroring(ctx)
+            updateMirrorPocketDimButtonUi()
+            val msg = if (nowDim) {
+                "🌑 Cep Modu aktif: Telefon ekranı karartıldı, araç ekranı parlak kalmaya devam ediyor."
+            } else {
+                "🔆 Cep Modu kapatıldı: Telefon ekran ışığı eski seviyesine döndürüldü."
+            }
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        var downViewX = 0f
+        var downViewY = 0f
+        var downPhoneX = -1
+        var downPhoneY = -1
+        var downTimeMs = 0L
+
+        fun mapViewTouchToPhoneCoords(vx: Float, vy: Float): Pair<Int, Int>? {
+            val vw = mirrorImageView.width.toFloat()
+            val vh = mirrorImageView.height.toFloat()
+            val drawable = mirrorImageView.drawable ?: return null
+            val dw = drawable.intrinsicWidth.toFloat()
+            val dh = drawable.intrinsicHeight.toFloat()
+            if (vw <= 1f || vh <= 1f || dw <= 1f || dh <= 1f) return null
+
+            val scale = minOf(vw / dw, vh / dh)
+            val drawnW = dw * scale
+            val drawnH = dh * scale
+            val offsetX = (vw - drawnW) / 2f
+            val offsetY = (vh - drawnH) / 2f
+
+            // Siyah kenar boşluklarına (letterbox) yapılan yanlış dokunuşları yoksay
+            if (vx < offsetX || vx > offsetX + drawnW || vy < offsetY || vy > offsetY + drawnH) {
+                return null
+            }
+
+            val normX = ((vx - offsetX) / drawnW).coerceIn(0f, 1f)
+            val normY = ((vy - offsetY) / drawnH).coerceIn(0f, 1f)
+            val (phoneRealW, phoneRealH) = ScreenMirrorService.getPhoneRealDimensions()
+            val px = (normX * phoneRealW).toInt().coerceIn(1, (phoneRealW - 1).coerceAtLeast(1))
+            val py = (normY * phoneRealH).toInt().coerceIn(1, (phoneRealH - 1).coerceAtLeast(1))
+            return px to py
+        }
+
+        mirrorImageView.setOnTouchListener { v, event ->
+            if (!isMirrorModeActive) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    downViewX = event.x
+                    downViewY = event.y
+                    downTimeMs = SystemClock.uptimeMillis()
+                    val mapped = mapViewTouchToPhoneCoords(event.x, event.y)
+                    if (mapped != null) {
+                        downPhoneX = mapped.first
+                        downPhoneY = mapped.second
+                    } else {
+                        downPhoneX = -1
+                        downPhoneY = -1
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (downPhoneX >= 0 && downPhoneY >= 0) {
+                        val elapsed = (SystemClock.uptimeMillis() - downTimeMs).coerceAtLeast(35L)
+                        val dist = kotlin.math.hypot(
+                            (event.x - downViewX).toDouble(),
+                            (event.y - downViewY).toDouble()
+                        )
+                        val touchSlopPx = dpToPx(16).toDouble()
+                        if (dist <= touchSlopPx) {
+                            val tapDur = if (elapsed >= 450L) elapsed.coerceIn(500L, 1000L) else 55L
+                            PhoneAppsManager.injectTap(ctx, downPhoneX, downPhoneY, tapDur)
+                        } else {
+                            val endMapped = mapViewTouchToPhoneCoords(
+                                event.x.coerceIn(0f, mirrorImageView.width.toFloat()),
+                                event.y.coerceIn(0f, mirrorImageView.height.toFloat())
+                            )
+                            val endX = endMapped?.first ?: downPhoneX
+                            val endY = endMapped?.second ?: downPhoneY
+                            PhoneAppsManager.injectSwipe(
+                                ctx,
+                                downPhoneX,
+                                downPhoneY,
+                                endX,
+                                endY,
+                                elapsed.coerceIn(90L, 650L)
+                            )
+                        }
+                    }
+                    downPhoneX = -1
+                    downPhoneY = -1
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    downPhoneX = -1
+                    downPhoneY = -1
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
     /**
      * Ekran yansıtma görünümünü kapatıp tekrar WebView moduna döner.
      */
     fun stopScreenMirroringView() {
         isWaitingForMirrorPermission = false
+        PhoneAppsManager.onMirrorViewClosed(rootView.context)
+        mirrorOverlayControls.visibility = View.GONE
         if (!isMirrorModeActive && mirrorSurfaceView.visibility != View.VISIBLE && mirrorImageView.visibility != View.VISIBLE) return
         isMirrorModeActive = false
         ScreenMirrorService.detachSurface(mirrorSurfaceView.holder.surface)
         mirrorSurfaceView.visibility = View.GONE
         mirrorImageView.visibility = View.GONE
         webView.visibility = View.VISIBLE
+        val hideOuterTopBar = isRadioUrl(webView.url) || (webView.url?.startsWith(LIVETV_BASE_URL) == true)
+        topBar.visibility = if (hideOuterTopBar) View.GONE else View.VISIBLE
+        (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(false)
         webView.keepMediaAlive = true
         webView.onResume()
         webView.resumeTimers()
@@ -1033,14 +2188,40 @@ class BrowserController(
 
         configureAntiDetectionAndClientHints(settings, cleanMobileUa)
 
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(webView, true)
-        clearYoutubeDesktopModeCookie(cookieManager)
+        // CookieManager SQLite ilk açılış yükünü ana ekran çiziminden sonraya ertele
+        mainHandler.postDelayed({
+            try {
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
+                Thread {
+                    clearYoutubeDesktopModeCookie(cookieManager)
+                }.start()
+            } catch (_: Throwable) {
+            }
+        }, 2000L)
 
         try {
             webView.addJavascriptInterface(IptvBridge(webView), "SenseysIptvBridge")
             webView.addJavascriptInterface(MediaSessionBridge(this), "SenseysMediaBridge")
+            webView.addJavascriptInterface(WelcomeBridge(this), "SenseysWelcomeBridge")
+            webView.addJavascriptInterface(PhoneAppsBridge(this), "SenseysAppsBridge")
+            webView.addJavascriptInterface(
+                LocalMusicPlayerManager.MusicBridge(
+                    rootView.context,
+                    webView,
+                    onOpenEqualizerDrawer = { toggleMenuDrawer() },
+                    onOpenInAppKeyboard = {
+                        keyboardTarget = KeyboardTarget.WEB_VIEW
+                        lastFocusedTargetIsUrlBar = false
+                        updateTargetIndicatorButton()
+                        toggleInAppKeyboard(true)
+                    }
+                ),
+                "SenseysMusicBridge"
+            )
+            webView.addJavascriptInterface(GeminiAndFavoritesBridge(this), "SenseysGeminiBridge")
+            webView.addJavascriptInterface(ChatGptBridge(this), "SenseysChatGptBridge")
             webView.addJavascriptInterface(
                 RadioPlayerEngine.RadioBridge(rootView.context, webView),
                 "SenseysRadioBridge"
@@ -1049,15 +2230,62 @@ class BrowserController(
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val urlStr = request?.url?.toString() ?: return super.shouldInterceptRequest(view, request)
+                if (urlStr.startsWith("https://senseys.auto.local/music-art")) {
+                    val trackId = request.url?.getQueryParameter("id").orEmpty()
+                    if (trackId.isNotBlank()) {
+                        val artBytes = LocalMusicPlayerManager.getCoverArtBytes(rootView.context, trackId)
+                        if (artBytes != null && artBytes.isNotEmpty()) {
+                            val mime = if (artBytes.size > 2 && artBytes[0] == 0x89.toByte() && artBytes[1] == 0x50.toByte()) {
+                                "image/png"
+                            } else {
+                                "image/jpeg"
+                            }
+                            return WebResourceResponse(
+                                mime,
+                                null,
+                                java.io.ByteArrayInputStream(artBytes)
+                            )
+                        }
+                    }
+                    return WebResourceResponse(
+                        "image/png",
+                        "UTF-8",
+                        404,
+                        "Not Found",
+                        mapOf("Access-Control-Allow-Origin" to "*"),
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
                 val targetUrl = request?.url?.toString() ?: return false
+                if (targetUrl.startsWith("senseys://home-confirmed")) {
+                    val openCust = request.url?.getQueryParameter("customize") == "1"
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadHomeDashboard(openCustomize = openCust)
+                    return true
+                }
+                if (targetUrl.startsWith("senseys://home-customize")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    navigateHomeWithMusicPromptIfNeeded(openCustomize = true)
+                    return true
+                }
                 if (targetUrl.startsWith("senseys://home")) {
                     exitAllFullscreenModes()
                     stopScreenMirroringView()
-                    loadHomeDashboard()
+                    navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
                     return true
                 }
                 if (targetUrl.startsWith("senseys://menu")) {
@@ -1081,10 +2309,40 @@ class BrowserController(
                     startScreenMirroring()
                     return true
                 }
+                if (targetUrl.startsWith("senseys://apps")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadPhoneAppsHub()
+                    return true
+                }
+                if (targetUrl.startsWith("senseys://music")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadLocalMusicHub()
+                    return true
+                }
                 if (targetUrl.startsWith("senseys://settings")) {
                     exitAllFullscreenModes()
                     stopScreenMirroringView()
                     loadAndroidAutoSettingsHub()
+                    return true
+                }
+                if (targetUrl.startsWith("senseys://welcome")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadWelcomeMessageHub()
+                    return true
+                }
+                if (targetUrl.startsWith("senseys://gemini")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadGeminiVoiceHub()
+                    return true
+                }
+                if (targetUrl.startsWith("senseys://chatgpt")) {
+                    exitAllFullscreenModes()
+                    stopScreenMirroringView()
+                    loadChatGptVoiceHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://assistant")) {
@@ -1141,13 +2399,17 @@ class BrowserController(
                 if (!url.isNullOrBlank() && !isRadioUrl(url) && RadioPlayerEngine.isRadioSessionActive()) {
                     RadioPlayerEngine.stop(rootView.context)
                 }
+                val isLocalHub = url.isNullOrBlank() || url.contains("senseys.auto.local")
                 val isHome = url.isNullOrBlank() || url.startsWith(HOME_BASE_URL)
-                progressBar.visibility = if (isHome) View.GONE else View.VISIBLE
+                progressBar.visibility = if (isHome || isLocalHub) View.GONE else View.VISIBLE
                 progressBar.progress = 15
                 updateUrlBarText(url)
                 updateAutoFullscreenOverlayState(url)
-                injectDriveAndStealthScript(view)
-                AdSkipper.inject(view)
+                if (!isLocalHub) {
+                    injectDriveAndStealthScript(view)
+                    AdSkipper.inject(view)
+                    injectGeminiWebOverlayIfNeeded(view, url)
+                }
                 injectInputTrackerScript(view)
             }
 
@@ -1156,9 +2418,15 @@ class BrowserController(
                 progressBar.visibility = View.GONE
                 updateUrlBarText(url)
                 updateAutoFullscreenOverlayState(url)
-                CookieManager.getInstance().flush()
-                injectDriveAndStealthScript(view)
-                AdSkipper.inject(view)
+                val isLocalHub = url.isNullOrBlank() || url.contains("senseys.auto.local")
+                if (!isLocalHub) {
+                    Thread {
+                        try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
+                    }.start()
+                    injectDriveAndStealthScript(view)
+                    AdSkipper.inject(view)
+                    injectGeminiWebOverlayIfNeeded(view, url)
+                }
                 injectInputTrackerScript(view)
                 if (!url.isNullOrBlank() && url.startsWith(LIVETV_BASE_URL)) {
                     val chId = pendingLiveTvChannelId
@@ -1206,6 +2474,7 @@ class BrowserController(
                 injectDriveAndStealthScript(view)
                 AdSkipper.inject(view)
                 injectInputTrackerScript(view)
+                injectGeminiWebOverlayIfNeeded(view, url)
             }
 
             override fun onReceivedError(
@@ -1267,6 +2536,11 @@ class BrowserController(
                     !currentUrl.startsWith(LIVETV_BASE_URL) &&
                     !isRadioUrl(currentUrl) &&
                     !currentUrl.startsWith(SETTINGS_BASE_URL) &&
+                    !currentUrl.startsWith(WELCOME_BASE_URL) &&
+                    !currentUrl.startsWith(GEMINI_BASE_URL) &&
+                    !currentUrl.startsWith(CHATGPT_BASE_URL) &&
+                    !currentUrl.startsWith(APPS_BASE_URL) &&
+                    !currentUrl.startsWith(MUSIC_BASE_URL) &&
                     !title.isNullOrBlank()
                 ) {
                     val uri = try { Uri.parse(currentUrl) } catch (_: Exception) { null }
@@ -1332,6 +2606,11 @@ class BrowserController(
                 inAppKeyboard.visibility = View.GONE
                 fullscreenOverlayControls.visibility = View.VISIBLE
                 fullscreenOverlayControls.bringToFront()
+                (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
+                webView.evaluateJavascript(
+                    "if(window.__senseysForceNativeFsVideoFix){window.__senseysForceNativeFsVideoFix();}",
+                    null
+                )
             }
 
             override fun onHideCustomView() {
@@ -1353,9 +2632,9 @@ class BrowserController(
     }
 
     /**
-     * YouTube'da bir videoya tıklandığında (/watch?v=... veya /shorts/...)
-     * cep telefonundaki gibi doğrudan tam ekran moduna geçer ve sağ üstte ✕ çıkış butonunu gösterir.
-     * Video sayfasından çıkıldığında ise sağ üstteki ✕ butonunu otomatik gizler (diğer butonlarla çakışmasını önler).
+     * YouTube'da bir videoya ilk tıklandığında (/watch?v=... veya /shorts/...) standart büyüklükte açılır.
+     * Kullanıcı menüden "Ekrana Sığdır / Tam Doldur / Yakınlaştır" veya ⛶ seçtiğinde tam ekrana geçer;
+     * yeni bir videoya tıklandığında veya video sayfasından çıkıldığında standart görünüme döner.
      */
     private fun updateAutoFullscreenOverlayState(url: String?) {
         val current = url.orEmpty()
@@ -1363,8 +2642,14 @@ class BrowserController(
         if (isYoutubeWatch) {
             if (current != lastAutoFullscreenUrl) {
                 lastAutoFullscreenUrl = current
-                isAutoYoutubeFullscreen = true
-                setUiFullscreen(true)
+                if ((isUiFullscreen || isAutoYoutubeFullscreen) && customVideoView == null) {
+                    isAutoYoutubeFullscreen = false
+                    setUiFullscreen(false)
+                    webView.evaluateJavascript(
+                        "if(window.__senseysSetCssVideoFullscreen){window.__senseysSetCssVideoFullscreen(false);}",
+                        null
+                    )
+                }
             }
         } else {
             lastAutoFullscreenUrl = ""
@@ -1384,10 +2669,10 @@ class BrowserController(
      * ve YouTube masaüstü yerine mobil arayüzde (m.youtube.com) açılır.
      */
     private fun buildGenuineMobileChromeUserAgent(context: Context, fallbackUa: String?): String {
-        val rawUa = try {
+        val rawUa = fallbackUa?.takeIf { it.isNotBlank() } ?: try {
             WebSettings.getDefaultUserAgent(context)
         } catch (_: Exception) {
-            fallbackUa.orEmpty()
+            ""
         }.ifBlank {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         }
@@ -1464,9 +2749,11 @@ class BrowserController(
         if (!isUiFullscreen) {
             topBar.visibility = View.VISIBLE
             fullscreenOverlayControls.visibility = View.GONE
+            (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(false)
         } else {
             fullscreenOverlayControls.visibility = View.VISIBLE
             fullscreenOverlayControls.bringToFront()
+            (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
         }
     }
 
@@ -1477,17 +2764,24 @@ class BrowserController(
             inAppKeyboard.visibility = View.GONE
             fullscreenOverlayControls.visibility = View.VISIBLE
             fullscreenOverlayControls.bringToFront()
+            (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
         } else {
-            val hideOuterTopBar = isRadioUrl(webView.url) || (webView.url?.startsWith(LIVETV_BASE_URL) == true)
+            val hideOuterTopBar = isRadioUrl(webView.url) ||
+                (webView.url?.startsWith(LIVETV_BASE_URL) == true) ||
+                (webView.url?.startsWith(MUSIC_BASE_URL) == true) ||
+                (webView.url?.startsWith(SETTINGS_BASE_URL) == true)
             topBar.visibility = if (hideOuterTopBar) View.GONE else View.VISIBLE
             if (customVideoView != null) {
                 fullscreenOverlayControls.visibility = View.VISIBLE
                 fullscreenOverlayControls.bringToFront()
+                (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
             } else {
                 fullscreenOverlayControls.visibility = View.GONE
+                (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(false)
             }
         }
         val overlayVisible = (fullscreenOverlayControls.visibility == View.VISIBLE)
+        refreshVideoModeMenuUi()
         try {
             webView.evaluateJavascript(
                 "if (document.documentElement) document.documentElement.classList.toggle('senseys-native-fs', $overlayVisible);",
@@ -1511,6 +2805,24 @@ class BrowserController(
             }
             return
         }
+        if (!url.isNullOrBlank() && url.startsWith(MUSIC_BASE_URL)) {
+            topBar.visibility = View.GONE
+            fullscreenOverlayControls.visibility = View.GONE
+            if (!urlInput.hasFocus()) {
+                urlInput.setText("")
+                urlInput.hint = "🎵 Müzik Çalar — Telefondaki Müzikler & Klasörler"
+            }
+            return
+        }
+        if (!url.isNullOrBlank() && url.startsWith(SETTINGS_BASE_URL)) {
+            topBar.visibility = View.GONE
+            fullscreenOverlayControls.visibility = View.GONE
+            if (!urlInput.hasFocus()) {
+                urlInput.setText("")
+                urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi, Ekolayzer & Android Auto"
+            }
+            return
+        }
         if (isRadioUrl(url)) {
             topBar.visibility = View.GONE
             fullscreenOverlayControls.visibility = View.GONE
@@ -1522,10 +2834,31 @@ class BrowserController(
         } else if (!isUiFullscreen && customVideoView == null && !isMirrorModeActive) {
             topBar.visibility = View.VISIBLE
         }
-        if (!url.isNullOrBlank() && url.startsWith(SETTINGS_BASE_URL)) {
+        if (!url.isNullOrBlank() && url.startsWith(WELCOME_BASE_URL)) {
             if (!urlInput.hasFocus()) {
                 urlInput.setText("")
-                urlInput.hint = "⚙️ Ayarlar — Android Auto & Shizuku Kurulum Merkezi"
+                urlInput.hint = "👋 Karşılama Mesajı — Arabaya Biniş Sesli Karşılama Ayarları"
+            }
+            return
+        }
+        if (!url.isNullOrBlank() && url.startsWith(GEMINI_BASE_URL)) {
+            if (!urlInput.hasFocus()) {
+                urlInput.setText("")
+                urlInput.hint = "✨ Gemini Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
+            }
+            return
+        }
+        if (!url.isNullOrBlank() && url.startsWith(CHATGPT_BASE_URL)) {
+            if (!urlInput.hasFocus()) {
+                urlInput.setText("")
+                urlInput.hint = "🤖 ChatGPT Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
+            }
+            return
+        }
+        if (!url.isNullOrBlank() && url.startsWith(APPS_BASE_URL)) {
+            if (!urlInput.hasFocus()) {
+                urlInput.setText("")
+                urlInput.hint = "📱 Telefon Uygulamaları — Dokunmatik Araç Ekranı & Cep Modu"
             }
             return
         }
@@ -1558,7 +2891,12 @@ class BrowserController(
 
         if (trimmed.equals("senseys://home", ignoreCase = true)) {
             exitAllFullscreenModes()
-            loadHomeDashboard()
+            navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
+            return
+        }
+        if (trimmed.equals("senseys://home-customize", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadHomeDashboard(openCustomize = true)
             return
         }
         if (trimmed.equals("senseys://livetv", ignoreCase = true) || trimmed.equals("senseys://tv", ignoreCase = true)) {
@@ -1576,9 +2914,34 @@ class BrowserController(
             startScreenMirroring()
             return
         }
+        if (trimmed.equals("senseys://apps", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadPhoneAppsHub()
+            return
+        }
+        if (trimmed.equals("senseys://music", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadLocalMusicHub()
+            return
+        }
         if (trimmed.equals("senseys://settings", ignoreCase = true)) {
             exitAllFullscreenModes()
             loadAndroidAutoSettingsHub()
+            return
+        }
+        if (trimmed.equals("senseys://welcome", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadWelcomeMessageHub()
+            return
+        }
+        if (trimmed.equals("senseys://gemini", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadGeminiVoiceHub()
+            return
+        }
+        if (trimmed.equals("senseys://chatgpt", ignoreCase = true)) {
+            exitAllFullscreenModes()
+            loadChatGptVoiceHub()
             return
         }
         if (trimmed.equals("senseys://assistant", ignoreCase = true)) {
@@ -1604,6 +2967,7 @@ class BrowserController(
 
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
+        LocalMusicPlayerManager.setMusicHubVisible(false)
         webView.keepMediaAlive = true
         webView.loadUrl(finalUrl)
     }
@@ -1658,8 +3022,125 @@ class BrowserController(
         }
     }
 
+    private fun getVideoFitMode(): String {
+        val prefs = rootView.context.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_VIDEO_FIT_MODE, "contain") ?: "contain"
+        return when (raw) {
+            "fill", "cover", "contain" -> raw
+            else -> "contain"
+        }
+    }
+
+    private fun applyMenuVideoScreenMode(mode: String) {
+        closeMenuDrawer()
+        if (mode == "standard") {
+            exitAllFullscreenModes()
+            refreshVideoModeMenuUi()
+            Toast.makeText(rootView.context, "▢ Ekran Modu: Standart Boyut", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val cleanFit = when (mode) {
+            "fill", "cover", "contain" -> mode
+            else -> "contain"
+        }
+        rootView.context.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VIDEO_FIT_MODE, cleanFit)
+            .apply()
+
+        isAutoYoutubeFullscreen = true
+        setUiFullscreen(true)
+        updateVideoFitButtonUi()
+        refreshVideoModeMenuUi()
+
+        val label = when (cleanFit) {
+            "contain" -> "📐 Ekran Modu: Ekrana Sığdır (Orijinal Oran)"
+            "fill" -> "↔ Ekran Modu: Tam Doldur (Genişlet)"
+            else -> "🔍 Ekran Modu: Yakınlaştır (Kenarları Doldur)"
+        }
+        Toast.makeText(rootView.context, label, Toast.LENGTH_SHORT).show()
+
+        val quoted = JSONObject.quote(cleanFit)
+        webView.evaluateJavascript(
+            "window.__senseysVideoFitMode=$quoted;" +
+                "if(window.__senseysSetCssVideoFullscreen){window.__senseysSetCssVideoFullscreen(true);}" +
+                "if(window.__senseysSetVideoFitMode){window.__senseysSetVideoFitMode($quoted);}" +
+                "if(window.__onNativeTvFitModeChanged){window.__onNativeTvFitModeChanged($quoted);}",
+            null
+        )
+    }
+
+    private fun cycleVideoFitMode(): String {
+        val current = getVideoFitMode()
+        val next = when (current) {
+            "contain" -> "fill"
+            "fill" -> "cover"
+            else -> "contain"
+        }
+        rootView.context.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VIDEO_FIT_MODE, next)
+            .apply()
+
+        mainHandler.post {
+            updateVideoFitButtonUi()
+            refreshVideoModeMenuUi()
+            val label = when (next) {
+                "contain" -> "📐 Ekran Modu: Ekrana Sığdır (Orijinal Oran)"
+                "fill" -> "↔ Ekran Modu: Tam Doldur (Genişlet)"
+                else -> "🔍 Ekran Modu: Yakınlaştır (Kenarları Doldur)"
+            }
+            Toast.makeText(rootView.context, label, Toast.LENGTH_SHORT).show()
+            val quoted = JSONObject.quote(next)
+            webView.evaluateJavascript(
+                "if(window.__senseysSetVideoFitMode){window.__senseysSetVideoFitMode($quoted);}" +
+                    "if(window.__onNativeTvFitModeChanged){window.__onNativeTvFitModeChanged($quoted);}",
+                null
+            )
+        }
+        return next
+    }
+
+    private fun updateVideoFitButtonUi() {
+        val mode = getVideoFitMode()
+        btnVideoFitMode.text = when (mode) {
+            "contain" -> "📐 Sığdır"
+            "fill" -> "↔ Doldur"
+            else -> "🔍 Yakın"
+        }
+    }
+
+    private fun refreshVideoModeMenuUi() {
+        val inFullscreen = isUiFullscreen || customVideoView != null
+        val fit = getVideoFitMode()
+        val activeKey = if (!inFullscreen) "standard" else fit
+
+        val modeTitle = when (activeKey) {
+            "standard" -> "📺 Video Ekran Boyutu: Standart"
+            "contain" -> "📺 Video Ekran Boyutu: Ekrana Sığdır"
+            "fill" -> "📺 Video Ekran Boyutu: Tam Doldur"
+            else -> "📺 Video Ekran Boyutu: Yakınlaştır"
+        }
+        tvMenuVideoModeTitle.text = modeTitle
+
+        val buttons = listOf(
+            "standard" to btnMenuVideoStandard,
+            "contain" to btnMenuVideoContain,
+            "fill" to btnMenuVideoFill,
+            "cover" to btnMenuVideoCover
+        )
+        for ((key, btn) in buttons) {
+            val colorHex = if (key == activeKey) "#00897B" else "#252A3A"
+            btn.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor(colorHex))
+        }
+    }
+
     private fun injectDriveAndStealthScript(view: WebView?) {
         val overlayVisible = (fullscreenOverlayControls.visibility == View.VISIBLE)
+        val fitQuoted = JSONObject.quote(getVideoFitMode())
+        view?.evaluateJavascript("window.__senseysVideoFitMode = $fitQuoted;", null)
         view?.evaluateJavascript(DRIVE_AND_STEALTH_SCRIPT, null)
         view?.evaluateJavascript(
             "if (document.documentElement) document.documentElement.classList.toggle('senseys-native-fs', $overlayVisible);",
@@ -1667,7 +3148,23 @@ class BrowserController(
         )
     }
 
-    fun loadHomeDashboard() {
+    private fun navigateHomeWithMusicPromptIfNeeded(openCustomize: Boolean = false) {
+        val curUrl = webView.url.orEmpty()
+        if ((curUrl.startsWith(MUSIC_BASE_URL) || LocalMusicPlayerManager.isMusicHubCurrentlyVisible()) &&
+            LocalMusicPlayerManager.isCurrentlyPlaying()
+        ) {
+            val custFlag = if (openCustomize) "true" else "false"
+            webView.evaluateJavascript(
+                "if(typeof window.__promptStopMusicBeforeHome==='function'){window.__promptStopMusicBeforeHome($custFlag);}",
+                null
+            )
+            return
+        }
+        loadHomeDashboard(openCustomize = openCustomize)
+    }
+
+    fun loadHomeDashboard(openCustomize: Boolean = false) {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         RadioPlayerEngine.stop(rootView.context)
@@ -1679,17 +3176,19 @@ class BrowserController(
         urlInput.hint = "Ana Ekran — URL veya arama girin..."
         webView.loadDataWithBaseURL(
             HOME_BASE_URL,
-            buildHomeDashboardHtml(),
+            buildHomeDashboardHtml(openCustomize = openCustomize),
             "text/html",
             "UTF-8",
-            null
+            HOME_BASE_URL
         )
     }
 
     fun loadLiveTvHub() {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         RadioPlayerEngine.stop(rootView.context)
+        LocalMusicPlayerManager.stop(rootView.context)
         exitAllFullscreenModes()
         stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
@@ -1704,11 +3203,12 @@ class BrowserController(
             LiveTvHub.buildLiveTvHtml(),
             "text/html",
             "UTF-8",
-            null
+            LIVETV_BASE_URL
         )
     }
 
     fun loadOnlineRadioHub(forceOfflineFallback: Boolean = false) {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
@@ -1727,7 +3227,7 @@ class BrowserController(
                 buildOnlineRadioHtml(),
                 "text/html",
                 "UTF-8",
-                null
+                RADIO_BASE_URL
             )
         } else {
             webView.loadUrl(RADIO_WEB_URL)
@@ -1735,16 +3235,22 @@ class BrowserController(
     }
 
     fun loadAndroidAutoSettingsHub() {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
-        RadioPlayerEngine.stop(rootView.context)
         exitAllFullscreenModes()
         stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
-        urlInput.hint = "⚙️ Ayarlar — Android Auto & Shizuku Kurulum Merkezi"
+        urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi, Ekolayzer & Android Auto"
+        topBar.visibility = View.GONE
+        fullscreenOverlayControls.visibility = View.GONE
+        WelcomeVoiceManager.prewarmTts(rootView.context)
         refreshAndroidAutoSettingsPage()
+        SmartWeatherHelper.refreshWeatherAsync(rootView.context) {
+            onLocationOrWeatherUpdated()
+        }
     }
 
     private fun refreshAndroidAutoSettingsPage() {
@@ -1753,8 +3259,175 @@ class BrowserController(
             buildAndroidAutoSettingsHtml(),
             "text/html",
             "UTF-8",
-            null
+            SETTINGS_BASE_URL
         )
+    }
+
+    fun loadWelcomeMessageHub(openCityPicker: Boolean = false) {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
+        inAppKeyboard.visibility = View.GONE
+        hideSystemSoftKeyboard()
+        exitAllFullscreenModes()
+        stopScreenMirroringView()
+        lastFocusedTargetIsUrlBar = false
+        updateTargetIndicatorButton()
+        urlInput.setText("")
+        urlInput.hint = "👋 Akıllı Karşılama — Saat, Hava Durumu & Günün Özeti"
+        WelcomeVoiceManager.prewarmTts(rootView.context)
+        webView.loadDataWithBaseURL(
+            WELCOME_BASE_URL,
+            buildWelcomeMessageHtml(),
+            "text/html",
+            "UTF-8",
+            WELCOME_BASE_URL
+        )
+        if (openCityPicker) {
+            mainHandler.postDelayed({
+                webView.evaluateJavascript(
+                    "if(typeof window.jumpToCityPicker==='function'){window.jumpToCityPicker();}",
+                    null
+                )
+            }, 280L)
+        }
+        SmartWeatherHelper.refreshWeatherAsync(rootView.context) {
+            onLocationOrWeatherUpdated()
+        }
+    }
+
+    fun loadGeminiVoiceHub() {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
+        inAppKeyboard.visibility = View.GONE
+        hideSystemSoftKeyboard()
+        exitAllFullscreenModes()
+        stopScreenMirroringView()
+        lastFocusedTargetIsUrlBar = false
+        updateTargetIndicatorButton()
+        urlInput.setText("")
+        urlInput.hint = "✨ Gemini Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
+        WelcomeVoiceManager.prewarmTts(rootView.context)
+        webView.loadDataWithBaseURL(
+            GEMINI_BASE_URL,
+            GeminiVoiceHelper.buildGeminiHubHtml(rootView.context),
+            "text/html",
+            "UTF-8",
+            GEMINI_BASE_URL
+        )
+    }
+
+    fun loadChatGptVoiceHub() {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
+        inAppKeyboard.visibility = View.GONE
+        hideSystemSoftKeyboard()
+        exitAllFullscreenModes()
+        stopScreenMirroringView()
+        lastFocusedTargetIsUrlBar = false
+        updateTargetIndicatorButton()
+        urlInput.setText("")
+        urlInput.hint = "🤖 ChatGPT Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
+        WelcomeVoiceManager.prewarmTts(rootView.context)
+        webView.loadDataWithBaseURL(
+            CHATGPT_BASE_URL,
+            ChatGptVoiceHelper.buildChatGptHubHtml(rootView.context),
+            "text/html",
+            "UTF-8",
+            CHATGPT_BASE_URL
+        )
+    }
+
+    fun loadPhoneAppsHub() {
+        LocalMusicPlayerManager.setMusicHubVisible(false)
+        inAppKeyboard.visibility = View.GONE
+        hideSystemSoftKeyboard()
+        exitAllFullscreenModes()
+        stopScreenMirroringView()
+        lastFocusedTargetIsUrlBar = false
+        updateTargetIndicatorButton()
+        urlInput.setText("")
+        urlInput.hint = "📱 Telefon Uygulamaları — Dokunmatik Araç Ekranı & Cep Modu"
+        AndroidAutoManager.tryRequestShizukuBinderFromManager(rootView.context)
+        webView.loadDataWithBaseURL(
+            APPS_BASE_URL,
+            buildPhoneAppsHubHtml(),
+            "text/html",
+            "UTF-8",
+            APPS_BASE_URL
+        )
+    }
+
+    fun loadLocalMusicHub() {
+        inAppKeyboard.visibility = View.GONE
+        hideSystemSoftKeyboard()
+        exitAllFullscreenModes()
+        stopScreenMirroringView()
+        lastFocusedTargetIsUrlBar = false
+        updateTargetIndicatorButton()
+        urlInput.setText("")
+        urlInput.hint = "🎵 Müzik Çalar — Telefondaki Müzikler & Klasörler"
+        topBar.visibility = View.GONE
+        fullscreenOverlayControls.visibility = View.GONE
+        webView.keepMediaAlive = true
+        try {
+            var guard = 0
+            while (webView.zoomOut() && guard < 10) {
+                guard++
+            }
+        } catch (_: Exception) {
+        }
+        LocalMusicPlayerManager.attachWebView(rootView.context, webView)
+        LocalMusicPlayerManager.setMusicHubVisible(true)
+        webView.loadDataWithBaseURL(
+            MUSIC_BASE_URL,
+            buildLocalMusicHubHtml(),
+            "text/html",
+            "UTF-8",
+            MUSIC_BASE_URL
+        )
+    }
+
+    private fun pinCurrentPageToHomeFavorites() {
+        val ctx = rootView.context
+        val curUrl = webView.url.orEmpty().trim()
+        if (curUrl.isEmpty() ||
+            curUrl.startsWith(HOME_BASE_URL) ||
+            curUrl.startsWith(SETTINGS_BASE_URL) ||
+            curUrl.startsWith(WELCOME_BASE_URL) ||
+            curUrl.startsWith(GEMINI_BASE_URL) ||
+            curUrl.startsWith(CHATGPT_BASE_URL) ||
+            curUrl.startsWith(APPS_BASE_URL) ||
+            curUrl.startsWith(MUSIC_BASE_URL) ||
+            curUrl == "about:blank"
+        ) {
+            loadHomeDashboard()
+            mainHandler.postDelayed({
+                webView.evaluateJavascript(
+                    "if(typeof window.openAddFavoriteModal==='function'){window.openAddFavoriteModal();}",
+                    null
+                )
+            }, 350L)
+            return
+        }
+        val pageTitle = webView.title.orEmpty()
+            .replace("- YouTube", "")
+            .replace("— YouTube", "")
+            .trim()
+        val added = HomeFavoritesManager.addFavorite(ctx, pageTitle, curUrl)
+        if (added != null) {
+            Toast.makeText(ctx, "⭐ \"${added.title}\" ana ekran favorilerine eklendi!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun injectGeminiWebOverlayIfNeeded(view: WebView?, url: String?) {
+        if (view == null || url.isNullOrBlank()) return
+        val lower = url.lowercase()
+        if (lower.contains("gemini.google.com")) {
+            val autoSpeak = GeminiVoiceHelper.isWebAutoSpeakEnabled(rootView.context)
+            WelcomeVoiceManager.prewarmTts(rootView.context)
+            view.evaluateJavascript(GeminiVoiceHelper.buildWebGeminiOverlayScript(autoSpeak), null)
+        } else if (lower.contains("chatgpt.com") || lower.contains("chat.openai.com")) {
+            val autoSpeak = ChatGptVoiceHelper.isWebAutoSpeakEnabled(rootView.context)
+            WelcomeVoiceManager.prewarmTts(rootView.context)
+            view.evaluateJavascript(ChatGptVoiceHelper.buildWebChatGptOverlayScript(autoSpeak), null)
+        }
     }
 
     private fun handleAndroidAutoAction(cmd: String) {
@@ -1814,6 +3487,22 @@ class BrowserController(
                 AndroidAutoManager.setAutoVideoResumeEnabled(ctx, next)
                 refreshAndroidAutoSettingsPage()
             }
+            "toggle-welcome-voice" -> {
+                val next = !WelcomeVoiceManager.isEnabled(ctx)
+                WelcomeVoiceManager.setEnabled(ctx, next)
+                refreshAndroidAutoSettingsPage()
+            }
+            "toggle-welcome-weather" -> {
+                val next = !WelcomeVoiceManager.isWeatherMasterEnabled(ctx)
+                WelcomeVoiceManager.setWeatherMasterEnabled(ctx, next)
+                if (next) {
+                    SmartWeatherHelper.refreshWeatherAsync(ctx)
+                }
+                refreshAndroidAutoSettingsPage()
+            }
+            "open-welcome-city" -> {
+                loadWelcomeMessageHub(openCityPicker = true)
+            }
             "dismiss-banner" -> {
                 AndroidAutoManager.setSetupBannerDismissed(ctx, true)
                 loadHomeDashboard()
@@ -1835,6 +3524,11 @@ class BrowserController(
             closeMenuDrawer()
             return true
         }
+        if (isMirrorModeActive || isWaitingForMirrorPermission) {
+            stopScreenMirroringView()
+            loadPhoneAppsHub()
+            return true
+        }
         if (customVideoView != null) {
             exitCustomVideoFullscreen()
             return true
@@ -1843,17 +3537,12 @@ class BrowserController(
             exitAllFullscreenModes()
             return true
         }
-        if (isMirrorModeActive || isWaitingForMirrorPermission) {
-            stopScreenMirroringView()
-            loadHomeDashboard()
-            return true
-        }
         if (inAppKeyboard.visibility == View.VISIBLE) {
             inAppKeyboard.visibility = View.GONE
             return true
         }
         val currentUrl = webView.url.orEmpty()
-        if (isRadioUrl(currentUrl)) {
+        if (isRadioUrl(currentUrl) || currentUrl.startsWith(MUSIC_BASE_URL)) {
             loadHomeDashboard()
             return true
         }
@@ -1865,6 +3554,10 @@ class BrowserController(
                 currentUrl.startsWith(LIVETV_BASE_URL) ||
                     isRadioUrl(currentUrl) ||
                     currentUrl.startsWith(SETTINGS_BASE_URL) ||
+                    currentUrl.startsWith(WELCOME_BASE_URL) ||
+                    currentUrl.startsWith(GEMINI_BASE_URL) ||
+                    currentUrl.startsWith(CHATGPT_BASE_URL) ||
+                    currentUrl.startsWith(APPS_BASE_URL) ||
                     !currentUrl.startsWith(HOME_BASE_URL)
                 )
         ) {
@@ -1878,6 +3571,7 @@ class BrowserController(
         mainHandler.post {
             val shouldShow = forceShow ?: (inAppKeyboard.visibility != View.VISIBLE)
             if (shouldShow) {
+                ensureKeyboardKeysBuilt()
                 // İki klavyenin aynı anda açılmasını kesin olarak engelle:
                 // Dahili klavye açıldığında sistem klavyesini kapat.
                 hideSystemSoftKeyboard()
@@ -1952,6 +3646,15 @@ class BrowserController(
             inAppKeyboard.visibility = View.GONE
         }
 
+        updateTargetIndicatorButton()
+        // 53 adet tuş görünümünü ilk kare çizimini bekletmemek için arka planda boştayken hazırla
+        mainHandler.postDelayed({ ensureKeyboardKeysBuilt() }, 1600L)
+    }
+
+    private fun ensureKeyboardKeysBuilt() {
+        if (isKeyboardKeysBuilt) return
+        isKeyboardKeysBuilt = true
+
         keyboardRowsContainer.removeAllViews()
         letterButtons.clear()
 
@@ -1966,8 +3669,6 @@ class BrowserController(
         keyboardRowsContainer.addView(buildKeyboardRow(row3))
         keyboardRowsContainer.addView(buildKeyboardRow(row4))
         keyboardRowsContainer.addView(buildKeyboardRow(row5))
-
-        updateTargetIndicatorButton()
     }
 
     private fun buildKeyboardRow(keys: List<String>): LinearLayout {
@@ -2199,6 +3900,7 @@ class BrowserController(
             if (hint == "assistant") {
                 initTtsIfNeeded()
                 RadioPlayerEngine.setDuckingVolume(true)
+                LocalMusicPlayerManager.setDuckingVolume(true)
             }
 
             inAppKeyboard.visibility = View.GONE
@@ -2313,14 +4015,25 @@ class BrowserController(
         mainHandler.post {
             if (!listening) {
                 RadioPlayerEngine.setDuckingVolume(false)
+                LocalMusicPlayerManager.setDuckingVolume(false)
             }
             val isAsm = listening && activeVoiceHint == "assistant"
-            val isSearch = listening && activeVoiceHint != "assistant"
+            val isGemNative = listening && activeVoiceHint == "gemini_native"
+            val isGemWeb = listening && activeVoiceHint == "gemini_web"
+            val isGptNative = listening && activeVoiceHint == "chatgpt_native"
+            val isGptWeb = listening && activeVoiceHint == "chatgpt_web"
+            val isSearch = listening && !isAsm && !isGemNative && !isGemWeb && !isGptNative && !isGptWeb
             btnVoiceSearch.text = if (isSearch) "🔴" else "🎤"
             btnKbVoice.text = if (isSearch) "🔴 Dinleniyor..." else "🎤 Sesli Ara"
             btnChrome.text = if (isAsm) "🔴   Dinleniyor..." else "🎙️   Sesli Asistan"
+            btnGeminiAi.text = if (isGemNative || isGemWeb) "🔴   Dinleniyor..." else "✨   Gemini Sesli AI"
+            btnChatGptAi.text = if (isGptNative || isGptWeb) "🔴   Dinleniyor..." else "🤖   ChatGPT Sesli AI"
             webView.evaluateJavascript(
-                "if(typeof window.__updateAssistantCardState==='function')window.__updateAssistantCardState($isAsm);",
+                "if(typeof window.__updateAssistantCardState==='function')window.__updateAssistantCardState($isAsm);" +
+                    "if(typeof window.__updateGeminiNativeMicState==='function')window.__updateGeminiNativeMicState($isGemNative);" +
+                    "if(typeof window.__updateWebGeminiMicState==='function')window.__updateWebGeminiMicState($isGemWeb);" +
+                    "if(typeof window.__updateChatGptNativeMicState==='function')window.__updateChatGptNativeMicState($isGptNative);" +
+                    "if(typeof window.__updateWebChatGptMicState==='function')window.__updateWebChatGptMicState($isGptWeb);",
                 null
             )
         }
@@ -2331,30 +4044,11 @@ class BrowserController(
     }
 
     private fun initTtsIfNeeded() {
-        if (ttsEngine != null) return
-        try {
-            val ctx = rootView.context.applicationContext
-            ttsEngine = TextToSpeech(ctx) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val trLocale = java.util.Locale("tr", "TR")
-                    val res = ttsEngine?.setLanguage(trLocale)
-                    isTtsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED)
-                }
-            }
-        } catch (_: Exception) {
-        }
+        WelcomeVoiceManager.prewarmTts(rootView.context)
     }
 
     private fun speakAssistantFeedback(message: String) {
-        initTtsIfNeeded()
-        mainHandler.post {
-            try {
-                if (isTtsReady) {
-                    ttsEngine?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "senseys_assistant_tts")
-                }
-            } catch (_: Exception) {
-            }
-        }
+        WelcomeVoiceManager.speakNow(rootView.context, message, isManualTest = false)
     }
 
     private fun normalizeTurkishVoiceCommand(raw: String): String {
@@ -2390,6 +4084,7 @@ class BrowserController(
             Toast.makeText(ctx, "🎙️ Uygulama kapatılıyor, iyi yolculuklar!", Toast.LENGTH_SHORT).show()
             speakAssistantFeedback("Uygulama kapatılıyor, iyi yolculuklar")
             RadioPlayerEngine.stop(ctx)
+            LocalMusicPlayerManager.stop(ctx)
             mainHandler.postDelayed({
                 val act = ctx as? android.app.Activity
                 if (act != null) {
@@ -2429,40 +4124,40 @@ class BrowserController(
         // 4. Medya Durdur / Devam Et / Sonraki / Önceki / Ses Kontrolü
         if (norm == "durdur" || norm == "duraklat" || norm == "sesi kes" || norm == "muzigi durdur" || norm == "radyoyu durdur" || norm == "yayini durdur") {
             Toast.makeText(ctx, "🎙️ Yayın duraklatıldı", Toast.LENGTH_SHORT).show()
-            if (RadioPlayerEngine.isRadioSessionActive()) {
-                RadioPlayerEngine.pause(ctx)
-            } else {
-                mediaSessionCallbackListener.onPause()
+            when {
+                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.pause(ctx)
+                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.pause(ctx)
+                else -> mediaSessionCallbackListener.onPause()
             }
             return
         }
 
         if (norm == "devam et" || norm == "oynat" || norm == "cal" || norm == "baslat") {
             Toast.makeText(ctx, "🎙️ Oynatılıyor", Toast.LENGTH_SHORT).show()
-            if (RadioPlayerEngine.isRadioSessionActive()) {
-                RadioPlayerEngine.resume(ctx)
-            } else {
-                mediaSessionCallbackListener.onPlay()
+            when {
+                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.resume(ctx)
+                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.resume(ctx)
+                else -> mediaSessionCallbackListener.onPlay()
             }
             return
         }
 
-        if (norm.contains("sonraki kanal") || norm.contains("sonraki radyo") || norm == "sonraki" || norm == "siradaki") {
-            Toast.makeText(ctx, "🎙️ Sonraki kanal", Toast.LENGTH_SHORT).show()
-            if (RadioPlayerEngine.isRadioSessionActive()) {
-                RadioPlayerEngine.nextStation(ctx)
-            } else {
-                mediaSessionCallbackListener.onSkipToNext()
+        if (norm.contains("sonraki kanal") || norm.contains("sonraki sarki") || norm.contains("sonraki radyo") || norm == "sonraki" || norm == "siradaki") {
+            Toast.makeText(ctx, "🎙️ Sonraki", Toast.LENGTH_SHORT).show()
+            when {
+                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.nextTrack(ctx)
+                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.nextStation(ctx)
+                else -> mediaSessionCallbackListener.onSkipToNext()
             }
             return
         }
 
-        if (norm.contains("onceki kanal") || norm.contains("onceki radyo") || norm == "onceki") {
-            Toast.makeText(ctx, "🎙️ Önceki kanal", Toast.LENGTH_SHORT).show()
-            if (RadioPlayerEngine.isRadioSessionActive()) {
-                RadioPlayerEngine.prevStation(ctx)
-            } else {
-                mediaSessionCallbackListener.onSkipToPrevious()
+        if (norm.contains("onceki kanal") || norm.contains("onceki sarki") || norm.contains("onceki radyo") || norm == "onceki") {
+            Toast.makeText(ctx, "🎙️ Önceki", Toast.LENGTH_SHORT).show()
+            when {
+                LocalMusicPlayerManager.isMusicSessionActive() -> LocalMusicPlayerManager.prevTrack(ctx)
+                RadioPlayerEngine.isRadioSessionActive() -> RadioPlayerEngine.prevStation(ctx)
+                else -> mediaSessionCallbackListener.onSkipToPrevious()
             }
             return
         }
@@ -2591,10 +4286,71 @@ class BrowserController(
             return
         }
 
+        if (compact.contains("chatgpt") || norm.contains("chat gpt") || compact.contains("openai")) {
+            Toast.makeText(ctx, "🤖 ChatGPT Sesli Yapay Zeka açılıyor...", Toast.LENGTH_SHORT).show()
+            speakAssistantFeedback("ChatGPT açılıyor")
+            loadChatGptVoiceHub()
+            return
+        }
+
+        if (norm.contains("gemini") || norm.contains("yapay zeka")) {
+            Toast.makeText(ctx, "✨ Gemini Sesli Yapay Zeka açılıyor...", Toast.LENGTH_SHORT).show()
+            speakAssistantFeedback("Gemini yapay zeka açılıyor")
+            loadGeminiVoiceHub()
+            return
+        }
+
+        if (norm.contains("hava durumu ozeti") ||
+            norm.contains("gunun ozeti") ||
+            norm.contains("hava kac derece") ||
+            norm == "hava durumu"
+        ) {
+            Toast.makeText(ctx, "🌤️ Güncel hava ve gün özeti okunuyor...", Toast.LENGTH_SHORT).show()
+            WelcomeVoiceManager.speakLiveBriefingNow(ctx)
+            return
+        }
+
+        if (norm.contains("karsilama") || norm.contains("hos geldin mesaji") || norm.contains("hosgeldin mesaji")) {
+            Toast.makeText(ctx, "👋 Karşılama Mesajı menüsü açılıyor...", Toast.LENGTH_SHORT).show()
+            speakAssistantFeedback("Karşılama mesajı menüsü açılıyor")
+            loadWelcomeMessageHub()
+            return
+        }
+
         if (norm.contains("ayarlar") || norm.contains("android auto") || norm.contains("shizuku")) {
             Toast.makeText(ctx, "⚙️ Ayarlar açılıyor...", Toast.LENGTH_SHORT).show()
             speakAssistantFeedback("Ayarlar açılıyor")
             loadAndroidAutoSettingsHub()
+            return
+        }
+
+        if (norm.contains("muzik calar") ||
+            norm.contains("telefondaki muzikler") ||
+            norm.contains("muziklerimi ac") ||
+            norm.contains("karisik muzik") ||
+            norm == "muzikler" ||
+            norm == "mp3 calar"
+        ) {
+            Toast.makeText(ctx, "🎵 Müzik Çalar açılıyor...", Toast.LENGTH_SHORT).show()
+            speakAssistantFeedback("Müzik çalar açılıyor")
+            loadLocalMusicHub()
+            if (norm.contains("karisik")) {
+                LocalMusicPlayerManager.scanLibraryAsync(ctx) {
+                    LocalMusicPlayerManager.playAll(ctx, forceShuffle = true)
+                }
+            }
+            return
+        }
+
+        if (norm.contains("telefon uygulamalari") ||
+            norm.contains("uygulamalari ac") ||
+            norm.contains("uygulama menusu") ||
+            norm == "uygulamalar" ||
+            norm == "uygulamalari goster"
+        ) {
+            Toast.makeText(ctx, "📱 Telefon Uygulamaları açılıyor...", Toast.LENGTH_SHORT).show()
+            speakAssistantFeedback("Telefon uygulamaları açılıyor")
+            loadPhoneAppsHub()
             return
         }
 
@@ -2603,6 +4359,17 @@ class BrowserController(
             speakAssistantFeedback("Ekran yansıtma açılıyor")
             startScreenMirroring()
             return
+        }
+
+        // Telefonda yüklü bir uygulama adı söylendiyse ("WhatsApp aç", "Yandex aç", "E-Devlet aç" vb.)
+        if (norm.endsWith(" ac") || norm.startsWith("ac ") || norm.contains(" uygulamasini")) {
+            val matchedInstalledApp = PhoneAppsManager.findInstalledAppByVoiceCommand(ctx, norm)
+            if (matchedInstalledApp != null) {
+                Toast.makeText(ctx, "📱 ${matchedInstalledApp.label} açılıyor...", Toast.LENGTH_SHORT).show()
+                speakAssistantFeedback("${matchedInstalledApp.label} açılıyor")
+                PhoneAppsManager.launchAppInBrowserMirror(ctx, matchedInstalledApp.packageName, forceMirrorOnPhone = true)
+                return
+            }
         }
 
         if (compact == "google" || compact == "googleac" || norm == "google i ac") {
@@ -2707,6 +4474,69 @@ class BrowserController(
         val ctx = rootView.context
         if (hint == "assistant") {
             handleVoiceAssistantCommand(spokenText)
+            return
+        }
+        if (hint == "music_search") {
+            Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escaped = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onMusicVoiceSearch==='function'){window.__onMusicVoiceSearch($escaped);}",
+                null
+            )
+            return
+        }
+        if (hint == "apps_search") {
+            Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escaped = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onAppsVoiceSearch==='function'){window.__onAppsVoiceSearch($escaped);}",
+                null
+            )
+            return
+        }
+        if (hint == "welcome") {
+            Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escapedWelcome = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onWelcomeVoiceResult==='function'){window.__onWelcomeVoiceResult($escapedWelcome);}",
+                null
+            )
+            return
+        }
+        if (hint == "gemini_native") {
+            Toast.makeText(ctx, "🗣️ \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escapedPrompt = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onGeminiVoiceSpoken==='function'){window.__onGeminiVoiceSpoken($escapedPrompt);}",
+                null
+            )
+            return
+        }
+        if (hint == "gemini_web") {
+            Toast.makeText(ctx, "✨ \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escapedPrompt = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onWebGeminiVoicePrompt==='function'){window.__onWebGeminiVoicePrompt($escapedPrompt);}",
+                null
+            )
+            return
+        }
+        if (hint == "chatgpt_native") {
+            Toast.makeText(ctx, "🗣️ \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escapedPrompt = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onChatGptVoiceSpoken==='function'){window.__onChatGptVoiceSpoken($escapedPrompt);}",
+                null
+            )
+            return
+        }
+        if (hint == "chatgpt_web") {
+            Toast.makeText(ctx, "🤖 \"$spokenText\"", Toast.LENGTH_SHORT).show()
+            val escapedPrompt = JSONObject.quote(spokenText)
+            webView.evaluateJavascript(
+                "if(typeof window.__onWebChatGptVoicePrompt==='function'){window.__onWebChatGptVoicePrompt($escapedPrompt);}",
+                null
+            )
             return
         }
         Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
@@ -2886,7 +4716,10 @@ class BrowserController(
                         return;
                     }
 
-                    // 3) Sayfada input dışındaki herhangi bir yere tıklandığında açık kalmış dahili klavyeyi kapat
+                    // 3) Sayfada input ve klavye açma butonu dışındaki herhangi bir yere tıklandığında açık kalmış dahili klavyeyi kapat
+                    if (t.closest && t.closest('[data-keep-kb="1"]')) {
+                        return;
+                    }
                     notifyInputBlurred();
                 }, true);
 
@@ -3399,11 +5232,14 @@ class BrowserController(
         """.trimIndent()
     }
 
-    private fun buildHomeDashboardHtml(): String {
+    private fun buildHomeDashboardHtml(openCustomize: Boolean = false): String {
         val ctx = rootView.context
+        val initialFavsJson = HomeFavoritesManager.toJsonArrayString(ctx).replace("</", "<\\/")
+        val initialHomeLayoutJson = HomeFavoritesManager.buildHomeLayoutJson(ctx).replace("</", "<\\/")
+        val initialCustomizeFlag = if (openCustomize) "true" else "false"
         val (verName, verCode) = try {
             val pInfo = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            val vName = pInfo.versionName ?: "1.1.0"
+            val vName = pInfo.versionName ?: "1.30.0"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -3412,7 +5248,7 @@ class BrowserController(
             }
             vName to vCode
         } catch (_: Exception) {
-            "1.1.0" to 2L
+            "1.30.0" to 31L
         }
         return """
             <!DOCTYPE html>
@@ -3429,6 +5265,10 @@ class BrowserController(
                         user-select: none;
                         -webkit-user-select: none;
                         -webkit-tap-highlight-color: transparent;
+                    }
+                    input, textarea {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
                     }
                     html, body {
                         width: 100%;
@@ -3478,12 +5318,16 @@ class BrowserController(
                         border: 1px solid rgba(255, 255, 255, 0.12);
                         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
                         transition: transform 0.12s ease, border-color 0.12s ease;
+                        cursor: pointer;
                     }
                     .card:active {
                         transform: scale(0.97);
                     }
                     .span-2 {
                         grid-column: span 2;
+                    }
+                    .span-6 {
+                        grid-column: span 6;
                     }
                     .card-yt {
                         background: linear-gradient(135deg, #c62828 0%, #680909 100%);
@@ -3504,6 +5348,86 @@ class BrowserController(
                     .card-google {
                         background: linear-gradient(135deg, #1565c0 0%, #0d47a1 100%);
                     }
+                    .card-music {
+                        background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
+                        border-color: rgba(196, 181, 253, 0.38);
+                    }
+                    .card-apps {
+                        background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 100%);
+                        border-color: rgba(147, 197, 253, 0.38);
+                    }
+                    .card-weather {
+                        background: linear-gradient(135deg, #0284c7 0%, #0f766e 100%);
+                        border-color: rgba(125, 211, 252, 0.38);
+                    }
+                    .card-weather.speaking {
+                        background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+                        border-color: rgba(253, 224, 71, 0.72);
+                    }
+                    .card-gemini {
+                        background: linear-gradient(135deg, #4527a0 0%, #0277bd 100%);
+                        border-color: rgba(128, 216, 255, 0.38);
+                    }
+                    .card-chatgpt {
+                        background: linear-gradient(135deg, #10a37f 0%, #065f46 100%);
+                        border-color: rgba(110, 231, 183, 0.38);
+                    }
+                    .card-welcome {
+                        background: linear-gradient(135deg, #00838f 0%, #004d40 100%);
+                    }
+                    .card-settings {
+                        background: linear-gradient(135deg, #37474f 0%, #1c262b 100%);
+                    }
+                    .card-custom {
+                        background: linear-gradient(135deg, #3949ab 0%, #1a237e 100%);
+                        border-color: rgba(159, 168, 218, 0.38);
+                    }
+                    .card-empty-slot {
+                        visibility: hidden;
+                        pointer-events: none;
+                        box-shadow: none;
+                        border: none;
+                        background: transparent;
+                    }
+                    .card-customize-editable {
+                        border: 2px dashed rgba(128, 216, 255, 0.75) !important;
+                        box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.14), 0 8px 22px rgba(0, 0, 0, 0.38);
+                    }
+                    .card-customize-empty {
+                        background: rgba(18, 26, 42, 0.72);
+                        border: 2px dashed rgba(148, 163, 184, 0.45);
+                        box-shadow: none;
+                        justify-content: center;
+                        color: #94a3b8;
+                    }
+                    .slot-edit-badge {
+                        position: absolute;
+                        top: 8px;
+                        right: 8px;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        padding: 4px 8px;
+                        border-radius: 999px;
+                        background: rgba(15, 23, 42, 0.78);
+                        border: 1px solid rgba(128, 216, 255, 0.55);
+                        color: #80d8ff;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                    }
+                    .slot-clear-badge {
+                        position: absolute;
+                        bottom: 8px;
+                        right: 8px;
+                        padding: 4px 8px;
+                        border-radius: 999px;
+                        background: rgba(239, 68, 68, 0.24);
+                        border: 1px solid rgba(252, 165, 165, 0.48);
+                        color: #fecaca;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        z-index: 3;
+                    }
                     .card-icon {
                         width: 48px;
                         height: 48px;
@@ -3520,6 +5444,7 @@ class BrowserController(
                         flex-direction: column;
                         gap: 3px;
                         min-width: 0;
+                        flex: 1;
                     }
                     .card-title {
                         font-size: 17px;
@@ -3535,6 +5460,192 @@ class BrowserController(
                         white-space: nowrap;
                         overflow: hidden;
                         text-overflow: ellipsis;
+                    }
+
+                    /* Ana Ekran Özelleştirme Üst Araç Çubuğu */
+                    .customize-toolbar {
+                        display: none;
+                        width: 100%;
+                        background: linear-gradient(135deg, rgba(16, 28, 48, 0.96) 0%, rgba(20, 24, 38, 0.96) 100%);
+                        border: 1px solid rgba(0, 229, 255, 0.42);
+                        border-radius: 16px;
+                        padding: 11px 14px;
+                        align-items: center;
+                        justify-content: space-between;
+                        flex-wrap: wrap;
+                        gap: 10px;
+                        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+                    }
+                    .customize-toolbar.open {
+                        display: flex;
+                    }
+                    .customize-toolbar-info {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 2px;
+                        min-width: 180px;
+                        flex: 1;
+                    }
+                    .customize-toolbar-title {
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        color: #80d8ff;
+                    }
+                    .customize-toolbar-sub {
+                        font-size: 11.5px;
+                        color: #cbd5e1;
+                    }
+                    .customize-toolbar-actions {
+                        display: flex;
+                        align-items: center;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                    }
+                    .cust-btn {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                        padding: 8px 12px;
+                        border-radius: 12px;
+                        border: 1px solid rgba(255, 255, 255, 0.18);
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #ffffff;
+                        font-size: 12px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        transition: transform 0.12s ease;
+                    }
+                    .cust-btn:active {
+                        transform: scale(0.96);
+                    }
+                    .cust-btn-fav-on {
+                        background: rgba(14, 165, 233, 0.22);
+                        border-color: rgba(125, 211, 252, 0.55);
+                        color: #e0f2fe;
+                    }
+                    .cust-btn-fav-off {
+                        background: rgba(245, 158, 11, 0.2);
+                        border-color: rgba(252, 211, 77, 0.55);
+                        color: #fef3c7;
+                    }
+                    .cust-btn-reset {
+                        background: rgba(239, 68, 68, 0.2);
+                        border-color: rgba(252, 165, 165, 0.52);
+                        color: #fecaca;
+                    }
+                    .cust-btn-done {
+                        background: linear-gradient(135deg, #00c853 0%, #009624 100%);
+                        border-color: rgba(185, 246, 202, 0.65);
+                        color: #ffffff;
+                    }
+
+                    /* Yuva Buton Seçici Modalı */
+                    .slot-picker-backdrop {
+                        display: none;
+                        position: fixed;
+                        inset: 0;
+                        z-index: 9000;
+                        background: rgba(7, 10, 18, 0.84);
+                        padding: 14px;
+                        align-items: center;
+                        justify-content: center;
+                        overflow-y: auto;
+                    }
+                    .slot-picker-backdrop.open {
+                        display: flex;
+                    }
+                    .slot-picker-panel {
+                        width: 100%;
+                        max-width: 820px;
+                        max-height: 92vh;
+                        overflow-y: auto;
+                        background: #141b29;
+                        border: 1px solid rgba(128, 216, 255, 0.38);
+                        border-radius: 20px;
+                        padding: 16px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 12px;
+                        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+                    }
+                    .slot-picker-header {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 10px;
+                    }
+                    .slot-picker-title {
+                        font-size: 15px;
+                        font-weight: 800;
+                        color: #80d8ff;
+                    }
+                    .slot-options-grid {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 9px;
+                    }
+                    .slot-opt-item {
+                        display: flex;
+                        align-items: center;
+                        gap: 10px;
+                        padding: 11px 12px;
+                        border-radius: 14px;
+                        background: rgba(255, 255, 255, 0.06);
+                        border: 1px solid rgba(255, 255, 255, 0.12);
+                        color: #f8fafc;
+                        cursor: pointer;
+                        min-width: 0;
+                        transition: transform 0.1s ease, border-color 0.12s ease;
+                    }
+                    .slot-opt-item:active {
+                        transform: scale(0.97);
+                    }
+                    .slot-opt-item.selected {
+                        border-color: #00e5ff;
+                        background: rgba(0, 229, 255, 0.14);
+                    }
+                    .slot-opt-empty {
+                        border-style: dashed;
+                        border-color: rgba(248, 113, 113, 0.55);
+                        background: rgba(239, 68, 68, 0.12);
+                    }
+                    .slot-opt-icon {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: rgba(255, 255, 255, 0.12);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 18px;
+                        flex-shrink: 0;
+                    }
+                    .slot-opt-texts {
+                        display: flex;
+                        flex-direction: column;
+                        min-width: 0;
+                        flex: 1;
+                    }
+                    .slot-opt-name {
+                        font-size: 13px;
+                        font-weight: 800;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .slot-opt-desc {
+                        font-size: 10.5px;
+                        color: #94a3b8;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .slot-custom-box {
+                        border-top: 1px solid rgba(255, 255, 255, 0.1);
+                        padding-top: 10px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 8px;
                     }
 
                     /* SENSEYS Sosyal Medya ve Müzik Hesapları Açılır Paneli */
@@ -3604,12 +5715,151 @@ class BrowserController(
                         font-weight: 700;
                     }
                     .home-version-footer {
-                        margin-top: 2px;
+                        margin-top: 4px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-wrap: wrap;
+                        gap: 8px;
                         text-align: center;
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: rgba(148, 163, 184, 0.55);
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        color: rgba(148, 163, 184, 0.78);
                         letter-spacing: 0.4px;
+                    }
+                    .footer-action-link {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        padding: 3px 9px;
+                        border-radius: 999px;
+                        background: rgba(255, 255, 255, 0.06);
+                        border: 1px solid rgba(255, 255, 255, 0.12);
+                        color: #93c5fd;
+                        font-size: 11px;
+                        font-weight: 800;
+                        cursor: pointer;
+                    }
+                    .footer-action-link:active {
+                        transform: scale(0.96);
+                    }
+                    /* Ana Ekran Hızlı Favoriler & Gemini AI Şeridi */
+                    .fav-bar-wrap {
+                        width: 100%;
+                        background: rgba(18, 24, 38, 0.82);
+                        border: 1px solid rgba(255, 255, 255, 0.1);
+                        border-radius: 16px;
+                        padding: 10px 12px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 9px;
+                    }
+                    .fav-row {
+                        display: flex;
+                        align-items: center;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                        width: 100%;
+                    }
+                    .fav-pill {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 7px;
+                        padding: 9px 14px;
+                        border-radius: 13px;
+                        background: rgba(255, 255, 255, 0.07);
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        color: #f8fafc;
+                        font-size: 13px;
+                        font-weight: 800;
+                        text-decoration: none;
+                        cursor: pointer;
+                        transition: transform 0.12s ease;
+                    }
+                    .fav-pill:active {
+                        transform: scale(0.96);
+                    }
+                    .fav-pill-gemini {
+                        background: linear-gradient(135deg, #4527a0 0%, #0277bd 100%);
+                        border-color: rgba(128, 216, 255, 0.55);
+                        box-shadow: 0 4px 14px rgba(101, 31, 255, 0.35);
+                        color: #ffffff;
+                    }
+                    .fav-pill-chatgpt {
+                        background: linear-gradient(135deg, #10a37f 0%, #065f46 100%);
+                        border-color: rgba(110, 231, 183, 0.55);
+                        box-shadow: 0 4px 14px rgba(16, 163, 127, 0.32);
+                        color: #ffffff;
+                    }
+                    .fav-pill-apps {
+                        background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 100%);
+                        border-color: rgba(147, 197, 253, 0.6);
+                        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+                        color: #ffffff;
+                    }
+                    .fav-pill-music {
+                        background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
+                        border-color: rgba(196, 181, 253, 0.6);
+                        box-shadow: 0 4px 14px rgba(124, 58, 237, 0.35);
+                        color: #ffffff;
+                    }
+                    .fav-pill-weather {
+                        background: linear-gradient(135deg, #0284c7 0%, #0f766e 100%);
+                        border-color: rgba(125, 211, 252, 0.6);
+                        box-shadow: 0 4px 14px rgba(2, 132, 199, 0.34);
+                        color: #ffffff;
+                    }
+                    .fav-pill-weather.speaking {
+                        background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+                        border-color: rgba(253, 224, 71, 0.75);
+                        box-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
+                    }
+                    .fav-pill-add {
+                        background: rgba(0, 229, 255, 0.08);
+                        border: 1px dashed rgba(0, 229, 255, 0.45);
+                        color: #80d8ff;
+                        font-size: 12px;
+                    }
+                    .fav-del-x {
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        width: 18px;
+                        height: 18px;
+                        margin-left: 2px;
+                        border-radius: 50%;
+                        background: rgba(239, 68, 68, 0.28);
+                        color: #fca5a5;
+                        font-size: 11px;
+                        font-weight: 900;
+                    }
+                    .fav-add-modal {
+                        display: none;
+                        flex-direction: column;
+                        gap: 8px;
+                        padding-top: 8px;
+                        border-top: 1px solid rgba(255, 255, 255, 0.09);
+                    }
+                    .fav-add-modal.open {
+                        display: flex;
+                    }
+                    .fav-inputs {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                    }
+                    .fav-inp {
+                        flex: 1;
+                        min-width: 140px;
+                        padding: 9px 12px;
+                        border-radius: 10px;
+                        border: 1px solid rgba(255, 255, 255, 0.18);
+                        background: #0f1422;
+                        color: #ffffff;
+                        font-size: 13px;
+                        outline: none;
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
                     }
 
                     /* Telefon Dik Ekran (Portrait) Uyumlu Temiz Düzen */
@@ -3628,6 +5878,9 @@ class BrowserController(
                         .span-2 {
                             grid-column: span 1;
                         }
+                        .span-6 {
+                            grid-column: span 2;
+                        }
                         .card {
                             flex-direction: column;
                             align-items: flex-start;
@@ -3636,66 +5889,66 @@ class BrowserController(
                             min-height: 112px;
                             gap: 10px;
                         }
+                        .card-empty-slot {
+                            display: none;
+                        }
                         .card-title {
                             font-size: 15px;
+                        }
+                        .slot-options-grid {
+                            grid-template-columns: repeat(2, minmax(0, 1fr));
                         }
                         .social-item {
                             min-width: 92px;
                             padding: 10px 12px;
                         }
                     }
+
                 </style>
             </head>
             <body>
                 <div class="container">
-                    <div class="grid">
-                        <a class="card span-2 card-yt" href="$URL_YOUTUBE">
-                            <div class="card-icon">▶</div>
-                            <div class="card-info">
-                                <div class="card-title">YouTube</div>
-                                <div class="card-desc">Tam ekran reklamsız video</div>
-                            </div>
-                        </a>
+                    <!-- ANA EKRAN ÖZELLEŞTİRME ARAÇ ÇUBUĞU -->
+                    <div id="homeCustomizeToolbar" class="customize-toolbar">
+                        <div class="customize-toolbar-info">
+                            <div class="customize-toolbar-title">🎨 Ana Ekran Özelleştirme Modu</div>
+                            <div class="customize-toolbar-sub">Değiştirmek veya boş bırakmak istediğiniz ana butona dokunun.</div>
+                        </div>
+                        <div class="customize-toolbar-actions">
+                            <button id="btnToggleFavBarVisibility" type="button" class="cust-btn cust-btn-fav-on" onclick="toggleFavoritesBarVisibility()">
+                                ⭐ Alt Favoriler: Açık
+                            </button>
+                            <button type="button" class="cust-btn cust-btn-reset" onclick="resetHomeToDefaultLayout()">
+                                🔄 Varsayılan Görünüme Dön
+                            </button>
+                            <button type="button" class="cust-btn cust-btn-done" onclick="toggleHomeCustomizeMode(false)">
+                                ✔ Tamam
+                            </button>
+                        </div>
+                    </div>
 
-                        <a class="card span-2 card-ytm" href="$URL_YOUTUBE_MUSIC">
-                            <div class="card-icon">🎵</div>
-                            <div class="card-info">
-                                <div class="card-title">YouTube Music</div>
-                                <div class="card-desc">Kesintisiz müzik keyfi</div>
-                            </div>
-                        </a>
+                    <!-- 6 ANA BUTON IZGARASI (DİNAMİK) -->
+                    <div id="homeMainGrid" class="grid"></div>
 
-                        <a id="assistantCard" class="card span-2 card-google" href="senseys://assistant">
-                            <div id="assistantCardIcon" class="card-icon">🎙️</div>
-                            <div class="card-info">
-                                <div id="assistantCardTitle" class="card-title">Sesli Asistan</div>
-                                <div id="assistantCardDesc" class="card-desc">Dokun ve istediğini söyle</div>
+                    <!-- HIZLI FAVORİLER VE GEMINI SESLİ YAPAY ZEKA ÇUBUĞU -->
+                    <div id="favBarWrap" class="fav-bar-wrap">
+                        <div id="favPillsRow" class="fav-row"></div>
+                        <div id="favAddModal" class="fav-add-modal">
+                            <div style="font-size:12px; font-weight:800; color:#80d8ff;">⭐ Ana Ekrana Yeni Favori Kısayolu Ekle</div>
+                            <div class="fav-inputs">
+                                <input id="favTitleInput" type="text" class="fav-inp" placeholder="Kısayol Adı (Örn: Haberler, Skor)" />
+                                <input id="favUrlInput" type="text" class="fav-inp" placeholder="Adres (Örn: ntv.com.tr, mackolik.com)" />
+                                <button type="button" class="fav-pill" style="background:#00c853; border-color:#69f0ae;" onclick="saveNewFavorite()">💾 Ekle</button>
+                                <button type="button" class="fav-pill" onclick="openFavKeyboard('favUrlInput')">⌨️</button>
                             </div>
-                        </a>
-
-                        <a class="card span-2 card-tv" href="senseys://livetv">
-                            <div class="card-icon">📺</div>
-                            <div class="card-info">
-                                <div class="card-title">Canlı TV &amp; IPTV</div>
-                                <div class="card-desc">Ulusal • Spor • Haber • M3U</div>
+                            <div class="fav-row">
+                                <span class="fav-pill" style="font-size:11.5px; padding:6px 10px;" onclick="quickAddFav('Hava Durumu', 'https://www.mgm.gov.tr')">🌤️ Hava Durumu</span>
+                                <span class="fav-pill" style="font-size:11.5px; padding:6px 10px;" onclick="quickAddFav('Canlı Skor', 'https://www.mackolik.com')">⚽ Canlı Skor</span>
+                                <span class="fav-pill" style="font-size:11.5px; padding:6px 10px;" onclick="quickAddFav('Haberler', 'https://www.ntv.com.tr')">📰 Haberler</span>
+                                <span class="fav-pill" style="font-size:11.5px; padding:6px 10px;" onclick="quickAddFav('Spotify', 'https://open.spotify.com')">🎧 Spotify</span>
+                                <span class="fav-pill" style="font-size:11.5px; padding:6px 10px;" onclick="quickAddFav('WhatsApp', 'https://web.whatsapp.com')">💬 WhatsApp</span>
                             </div>
-                        </a>
-
-                        <a class="card span-2 card-radio" href="senseys://radio">
-                            <div class="card-icon">📻</div>
-                            <div class="card-info">
-                                <div class="card-title">Online Radyo</div>
-                                <div class="card-desc">Canlı Türkçe &amp; Dünya radyoları</div>
-                            </div>
-                        </a>
-
-                        <a class="card span-2 card-senseys" href="javascript:void(0)" onclick="toggleSenseysSocials()">
-                            <div class="card-icon">🎧</div>
-                            <div class="card-info">
-                                <div class="card-title">SENSEYS</div>
-                                <div class="card-desc">Web sitem &amp; sosyal medya</div>
-                            </div>
-                        </a>
+                        </div>
                     </div>
 
                     <!-- SENSEYS Orijinal Sosyal Medya SVG İkonları Paneli -->
@@ -3733,14 +5986,79 @@ class BrowserController(
                         </div>
                     </div>
 
-                    <div class="home-version-footer">Sensey's Auto Browser v$verName (Build $verCode)</div>
+                    <div class="home-version-footer">
+                        <span>Sensey's Auto Browser v$verName (Build $verCode)</span>
+                        <span class="footer-action-link" onclick="toggleHomeCustomizeMode()">🎨 Ana Ekranı Özelleştir</span>
+                        <span id="footerResetDefaultBtn" class="footer-action-link" style="display:none; color:#fca5a5; border-color:rgba(252,165,165,0.35);" onclick="resetHomeToDefaultLayout()">🔄 Varsayılan Görünüm</span>
+                    </div>
+                </div>
+
+                <!-- YUVA ATAMA / DEĞİŞTİRME SEÇİCİ MODALI -->
+                <div id="slotPickerModal" class="slot-picker-backdrop" onclick="onSlotModalBackdropClick(event)">
+                    <div class="slot-picker-panel">
+                        <div class="slot-picker-header">
+                            <div id="slotPickerTitle" class="slot-picker-title">Yuva #1 İçin Buton Seçin</div>
+                            <button type="button" class="cust-btn" onclick="closeSlotPicker()">✕ Kapat</button>
+                        </div>
+                        <div id="slotOptionsGrid" class="slot-options-grid"></div>
+                        <div class="slot-custom-box">
+                            <div style="font-size:12px; font-weight:800; color:#80d8ff;">🔗 Veya Özel Web Sitesi / Kısayol Ata</div>
+                            <div class="fav-inputs">
+                                <input id="slotCustomTitleInp" type="text" class="fav-inp" placeholder="Buton Adı (Örn: Spotify, Haberler)" />
+                                <input id="slotCustomUrlInp" type="text" class="fav-inp" placeholder="Adres (Örn: open.spotify.com)" />
+                                <button type="button" class="cust-btn cust-btn-done" onclick="saveCustomSlotAssignment()">💾 Yuvaya Ata</button>
+                                <button type="button" class="cust-btn" onclick="openFavKeyboard('slotCustomUrlInp')">⌨️</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <script>
+                    var homeFavs = $initialFavsJson;
+                    var homeLayout = $initialHomeLayoutJson;
+                    var homeCustomizeMode = $initialCustomizeFlag;
+                    var activeSlotIndex = 0;
+                    var favEditMode = false;
+                    var homeBriefingState = 'idle';
+
+                    var SLOT_CATALOG = [
+                        { type: 'empty', title: 'Boş Bırak', desc: 'Bu yuvada buton gösterme', icon: '⬜', cls: 'card-customize-empty' },
+                        { type: 'music', title: 'Müzik Çalar', desc: 'Telefondaki müzikler & klasörler', icon: '🎶', cls: 'card-music', href: 'senseys://music' },
+                        { type: 'apps', title: 'Telefon Uygulamaları', desc: 'Uygulamaları ekranda aç', icon: '📱', cls: 'card-apps', href: 'senseys://apps' },
+                        { type: 'weather_brief', title: 'Hava & Gün Özeti', desc: 'Güncel hava ve gün özeti oku', icon: '🌤️', cls: 'card-weather', action: 'weather_briefing' },
+                        { type: 'youtube', title: 'YouTube', desc: 'Tam ekran reklamsız video', icon: '▶', cls: 'card-yt', href: '$URL_YOUTUBE' },
+                        { type: 'ytmusic', title: 'YouTube Music', desc: 'Kesintisiz müzik keyfi', icon: '🎵', cls: 'card-ytm', href: '$URL_YOUTUBE_MUSIC' },
+                        { type: 'assistant', title: 'Sesli Asistan', desc: 'Dokun ve istediğini söyle', icon: '🎙️', cls: 'card-google', href: 'senseys://assistant' },
+                        { type: 'livetv', title: 'Canlı TV & IPTV', desc: 'Ulusal • Spor • Haber • M3U', icon: '📺', cls: 'card-tv', href: 'senseys://livetv' },
+                        { type: 'radio', title: 'Online Radyo', desc: 'Canlı Türkçe & Dünya radyoları', icon: '📻', cls: 'card-radio', href: 'senseys://radio' },
+                        { type: 'senseys', title: 'SENSEYS', desc: 'Web sitem & sosyal medya', icon: '🎧', cls: 'card-senseys', action: 'senseys_socials' },
+                        { type: 'gemini', title: 'Gemini Sesli AI', desc: 'Eller serbest yapay zeka', icon: '✨', cls: 'card-gemini', href: 'senseys://gemini' },
+                        { type: 'chatgpt', title: 'ChatGPT Sesli AI', desc: 'Sesli yapay zeka sohbeti', icon: '🤖', cls: 'card-chatgpt', href: 'senseys://chatgpt' },
+                        { type: 'welcome', title: 'Karşılama Mesajı', desc: 'Akıllı karşılama ayarları', icon: '👋', cls: 'card-welcome', href: 'senseys://welcome' },
+                        { type: 'settings', title: 'Ayarlar', desc: 'Android Auto & sistem ayarları', icon: '⚙️', cls: 'card-settings', href: 'senseys://settings' },
+                        { type: 'google', title: 'Google Arama', desc: 'Web üzerinde hızlı arama', icon: '🌐', cls: 'card-google', href: 'https://www.google.com' }
+                    ];
+
+                    function getCatalogItem(type) {
+                        for (var i = 0; i < SLOT_CATALOG.length; i++) {
+                            if (SLOT_CATALOG[i].type === type) return SLOT_CATALOG[i];
+                        }
+                        return null;
+                    }
+
+                    function escFavHtml(s) {
+                        return String(s || '')
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;');
+                    }
+
                     function toggleSenseysSocials() {
                         var bar = document.getElementById('senseysSocialBar');
-                        bar.classList.toggle('active');
+                        if (bar) bar.classList.toggle('active');
                     }
+
                     window.__updateAssistantCardState = function(listening) {
                         var card = document.getElementById('assistantCard');
                         var icon = document.getElementById('assistantCardIcon');
@@ -3761,6 +6079,450 @@ class BrowserController(
                             if (desc) desc.textContent = 'Dokun ve istediğini söyle';
                         }
                     };
+
+                    window.triggerHomeWeatherBriefing = function() {
+                        if (!window.SenseysWelcomeBridge || typeof window.SenseysWelcomeBridge.toggleLiveBriefingFromHome !== 'function') {
+                            return;
+                        }
+                        var res = window.SenseysWelcomeBridge.toggleLiveBriefingFromHome();
+                        if (res === 'STOPPED') {
+                            homeBriefingState = 'idle';
+                        } else if (res === 'LOADING') {
+                            homeBriefingState = 'loading';
+                        }
+                        updateHomeBriefingPillUi();
+                    };
+
+                    window.__onHomeBriefingState = function(st, spokenText) {
+                        homeBriefingState = st || 'idle';
+                        updateHomeBriefingPillUi();
+                    };
+
+                    function updateHomeBriefingPillUi() {
+                        var btn = document.getElementById('btnHomeWeatherBriefing');
+                        if (btn) {
+                            if (homeBriefingState === 'loading') {
+                                btn.className = 'fav-pill fav-pill-weather speaking';
+                                btn.innerHTML = '<span>⏳</span><span>Güncel Hava Alınıyor...</span>';
+                            } else if (homeBriefingState === 'speaking') {
+                                btn.className = 'fav-pill fav-pill-weather speaking';
+                                btn.innerHTML = '<span>🔊</span><span>Özeti Durdur</span>';
+                            } else {
+                                btn.className = 'fav-pill fav-pill-weather';
+                                btn.innerHTML = '<span>🌤️</span><span>Hava &amp; Gün Özeti</span>';
+                            }
+                        }
+                        var mainCard = document.getElementById('mainWeatherBriefCard');
+                        var mainIcon = document.getElementById('mainWeatherBriefIcon');
+                        var mainTitle = document.getElementById('mainWeatherBriefTitle');
+                        var mainDesc = document.getElementById('mainWeatherBriefDesc');
+                        if (mainCard && !homeCustomizeMode) {
+                            if (homeBriefingState === 'loading') {
+                                mainCard.classList.add('speaking');
+                                if (mainIcon) mainIcon.textContent = '⏳';
+                                if (mainTitle) mainTitle.textContent = 'Hava Alınıyor...';
+                                if (mainDesc) mainDesc.textContent = 'Canlı hava durumu güncelleniyor';
+                            } else if (homeBriefingState === 'speaking') {
+                                mainCard.classList.add('speaking');
+                                if (mainIcon) mainIcon.textContent = '🔊';
+                                if (mainTitle) mainTitle.textContent = 'Özeti Durdur';
+                                if (mainDesc) mainDesc.textContent = 'Sesli gün özeti okunuyor...';
+                            } else {
+                                mainCard.classList.remove('speaking');
+                                if (mainIcon) mainIcon.textContent = '🌤️';
+                                if (mainTitle) mainTitle.textContent = 'Hava & Gün Özeti';
+                                if (mainDesc) mainDesc.textContent = 'Güncel hava ve gün özeti oku';
+                            }
+                        }
+                    }
+
+                    function resolveSlotDisplay(slotObj) {
+                        if (!slotObj || !slotObj.type || slotObj.type === 'empty') {
+                            return { type: 'empty' };
+                        }
+                        if (slotObj.type === 'custom') {
+                            return {
+                                type: 'custom',
+                                title: slotObj.customTitle || 'Özel Kısayol',
+                                desc: slotObj.customDesc || slotObj.customUrl || 'Özel bağlantı',
+                                icon: slotObj.customIcon || '⭐',
+                                cls: 'card-custom',
+                                href: slotObj.customUrl || 'https://www.google.com'
+                            };
+                        }
+                        var cat = getCatalogItem(slotObj.type);
+                        if (!cat) return { type: 'empty' };
+                        return cat;
+                    }
+
+                    function renderHomeLayout() {
+                        var grid = document.getElementById('homeMainGrid');
+                        var toolbar = document.getElementById('homeCustomizeToolbar');
+                        var favWrap = document.getElementById('favBarWrap');
+                        var favToggleBtn = document.getElementById('btnToggleFavBarVisibility');
+                        var footerResetBtn = document.getElementById('footerResetDefaultBtn');
+                        if (!grid) return;
+
+                        var slots = (homeLayout && homeLayout.slots && homeLayout.slots.length === 6)
+                            ? homeLayout.slots
+                            : [
+                                { type: 'youtube' },
+                                { type: 'ytmusic' },
+                                { type: 'assistant' },
+                                { type: 'livetv' },
+                                { type: 'radio' },
+                                { type: 'senseys' }
+                            ];
+
+                        var showFavs = !(homeLayout && homeLayout.showFavoritesBar === false);
+                        var isDefault = !!(homeLayout && homeLayout.isDefault);
+
+                        if (toolbar) {
+                            toolbar.classList.toggle('open', !!homeCustomizeMode);
+                        }
+                        if (favWrap) {
+                            favWrap.style.display = showFavs ? 'flex' : 'none';
+                        }
+                        if (favToggleBtn) {
+                            if (showFavs) {
+                                favToggleBtn.className = 'cust-btn cust-btn-fav-on';
+                                favToggleBtn.innerHTML = '⭐ Alt Favoriler: Açık (Gizle)';
+                            } else {
+                                favToggleBtn.className = 'cust-btn cust-btn-fav-off';
+                                favToggleBtn.innerHTML = '🙈 Alt Favoriler: Gizli (Göster)';
+                            }
+                        }
+                        if (footerResetBtn) {
+                            footerResetBtn.style.display = (!isDefault && !homeCustomizeMode) ? 'inline-flex' : 'none';
+                        }
+
+                        var hasSenseysSlot = false;
+                        for (var sIdx = 0; sIdx < 6; sIdx++) {
+                            if (slots[sIdx] && slots[sIdx].type === 'senseys') {
+                                hasSenseysSlot = true;
+                            }
+                        }
+                        if (!hasSenseysSlot) {
+                            var sBar = document.getElementById('senseysSocialBar');
+                            if (sBar) sBar.classList.remove('active');
+                        }
+
+                        var topRowEmpty = (!slots[0] || slots[0].type === 'empty') &&
+                            (!slots[1] || slots[1].type === 'empty') &&
+                            (!slots[2] || slots[2].type === 'empty');
+                        var botRowEmpty = (!slots[3] || slots[3].type === 'empty') &&
+                            (!slots[4] || slots[4].type === 'empty') &&
+                            (!slots[5] || slots[5].type === 'empty');
+                        var allEmpty = topRowEmpty && botRowEmpty;
+
+                        if (!homeCustomizeMode && allEmpty) {
+                            grid.innerHTML =
+                                '<div class="card span-6 card-customize-empty" onclick="toggleHomeCustomizeMode(true)" style="min-height:90px;">' +
+                                '<div class="card-info" style="align-items:center; text-align:center;">' +
+                                '<div class="card-title" style="color:#cbd5e1;">Ana butonlar boş bırakıldı</div>' +
+                                '<div class="card-desc">Buton atamak veya varsayılan görünüme dönmek için dokunun (🎨 Özelleştir)</div>' +
+                                '</div></div>';
+                            return;
+                        }
+
+                        var assistantIdAssigned = false;
+                        var weatherIdAssigned = false;
+                        var html = '';
+
+                        for (var i = 0; i < 6; i++) {
+                            if (!homeCustomizeMode) {
+                                if (topRowEmpty && i < 3) continue;
+                                if (botRowEmpty && i >= 3) continue;
+                            }
+                            var info = resolveSlotDisplay(slots[i]);
+                            if (homeCustomizeMode) {
+                                if (info.type === 'empty') {
+                                    html += '<div class="card span-2 card-customize-empty" onclick="openSlotPicker(' + i + ')">' +
+                                        '<div class="card-icon" style="background:rgba(148,163,184,0.14);">➕</div>' +
+                                        '<div class="card-info">' +
+                                        '<div class="card-title" style="color:#e2e8f0;">Yuva #' + (i + 1) + ' (Boş)</div>' +
+                                        '<div class="card-desc">Buton atamak için dokunun</div>' +
+                                        '</div>' +
+                                        '</div>';
+                                } else {
+                                    html += '<div class="card span-2 ' + escFavHtml(info.cls) + ' card-customize-editable" onclick="openSlotPicker(' + i + ')">' +
+                                        '<span class="slot-edit-badge">✏️ Değiştir</span>' +
+                                        '<span class="slot-clear-badge" onclick="clearSlotDirect(event, ' + i + ')">⬜ Boş</span>' +
+                                        '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div>' +
+                                        '</div>';
+                                }
+                            } else {
+                                if (info.type === 'empty') {
+                                    html += '<div class="card span-2 card-empty-slot"></div>';
+                                } else if (info.type === 'assistant' && !assistantIdAssigned) {
+                                    assistantIdAssigned = true;
+                                    html += '<a id="assistantCard" class="card span-2 ' + escFavHtml(info.cls) + '" href="senseys://assistant">' +
+                                        '<div id="assistantCardIcon" class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div id="assistantCardTitle" class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div id="assistantCardDesc" class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div></a>';
+                                } else if (info.action === 'weather_briefing') {
+                                    var wCardId = !weatherIdAssigned ? ' id="mainWeatherBriefCard"' : '';
+                                    var wIconId = !weatherIdAssigned ? ' id="mainWeatherBriefIcon"' : '';
+                                    var wTitleId = !weatherIdAssigned ? ' id="mainWeatherBriefTitle"' : '';
+                                    var wDescId = !weatherIdAssigned ? ' id="mainWeatherBriefDesc"' : '';
+                                    weatherIdAssigned = true;
+                                    html += '<a' + wCardId + ' class="card span-2 ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="triggerHomeWeatherBriefing()">' +
+                                        '<div' + wIconId + ' class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div' + wTitleId + ' class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div' + wDescId + ' class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div></a>';
+                                } else if (info.action === 'senseys_socials') {
+                                    html += '<a class="card span-2 ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="toggleSenseysSocials()">' +
+                                        '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div></a>';
+                                } else {
+                                    html += '<a class="card span-2 ' + escFavHtml(info.cls) + '" href="' + escFavHtml(info.href) + '">' +
+                                        '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div></a>';
+                                }
+                            }
+                        }
+
+                        grid.innerHTML = html;
+                        updateHomeBriefingPillUi();
+                    }
+
+                    window.toggleHomeCustomizeMode = function(forceState) {
+                        if (typeof forceState === 'boolean') {
+                            homeCustomizeMode = forceState;
+                        } else {
+                            homeCustomizeMode = !homeCustomizeMode;
+                        }
+                        if (!homeCustomizeMode) {
+                            closeSlotPicker();
+                        }
+                        renderHomeLayout();
+                        renderHomeFavorites();
+                    };
+
+                    function toggleFavoritesBarVisibility() {
+                        var curVisible = !(homeLayout && homeLayout.showFavoritesBar === false);
+                        var nextVisible = !curVisible;
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setFavoritesBarVisible === 'function') {
+                            homeLayout = JSON.parse(window.SenseysGeminiBridge.setFavoritesBarVisible(nextVisible));
+                        } else {
+                            homeLayout.showFavoritesBar = nextVisible;
+                        }
+                        renderHomeLayout();
+                    }
+
+                    window.resetHomeToDefaultLayout = function() {
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.resetHomeLayoutToDefault === 'function') {
+                            homeLayout = JSON.parse(window.SenseysGeminiBridge.resetHomeLayoutToDefault());
+                        }
+                        closeSlotPicker();
+                        homeCustomizeMode = false;
+                        renderHomeLayout();
+                        renderHomeFavorites();
+                    };
+
+                    function clearSlotDirect(ev, slotIdx) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        assignPresetToSlot(slotIdx, 'empty');
+                    }
+
+                    function openSlotPicker(slotIdx) {
+                        activeSlotIndex = slotIdx;
+                        var modal = document.getElementById('slotPickerModal');
+                        var titleEl = document.getElementById('slotPickerTitle');
+                        var gridEl = document.getElementById('slotOptionsGrid');
+                        if (!modal || !gridEl) return;
+
+                        var curSlot = (homeLayout && homeLayout.slots && homeLayout.slots[slotIdx]) ? homeLayout.slots[slotIdx] : { type: 'empty' };
+                        if (titleEl) {
+                            titleEl.textContent = 'Yuva #' + (slotIdx + 1) + ' İçin Buton Seçin';
+                        }
+
+                        var optHtml = '';
+                        for (var i = 0; i < SLOT_CATALOG.length; i++) {
+                            var item = SLOT_CATALOG[i];
+                            var isSel = (curSlot.type === item.type);
+                            var extraCls = (item.type === 'empty' ? ' slot-opt-empty' : '') + (isSel ? ' selected' : '');
+                            optHtml += '<div class="slot-opt-item' + extraCls + '" onclick="assignPresetToSlot(' + slotIdx + ', \'' + item.type + '\')">' +
+                                '<div class="slot-opt-icon">' + escFavHtml(item.icon) + '</div>' +
+                                '<div class="slot-opt-texts">' +
+                                '<div class="slot-opt-name">' + escFavHtml(item.title) + (isSel ? ' ✓' : '') + '</div>' +
+                                '<div class="slot-opt-desc">' + escFavHtml(item.desc) + '</div>' +
+                                '</div></div>';
+                        }
+                        gridEl.innerHTML = optHtml;
+
+                        var tInp = document.getElementById('slotCustomTitleInp');
+                        var uInp = document.getElementById('slotCustomUrlInp');
+                        if (tInp) tInp.value = (curSlot.type === 'custom' ? (curSlot.customTitle || '') : '');
+                        if (uInp) uInp.value = (curSlot.type === 'custom' ? (curSlot.customUrl || '') : '');
+
+                        modal.classList.add('open');
+                    }
+
+                    function closeSlotPicker() {
+                        var modal = document.getElementById('slotPickerModal');
+                        if (modal) modal.classList.remove('open');
+                    }
+
+                    function onSlotModalBackdropClick(ev) {
+                        if (ev && ev.target && ev.target.id === 'slotPickerModal') {
+                            closeSlotPicker();
+                        }
+                    }
+
+                    function assignPresetToSlot(slotIdx, presetType) {
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.updateHomeSlot === 'function') {
+                            homeLayout = JSON.parse(window.SenseysGeminiBridge.updateHomeSlot(slotIdx, presetType, '', '', ''));
+                        }
+                        closeSlotPicker();
+                        renderHomeLayout();
+                    }
+
+                    function saveCustomSlotAssignment() {
+                        var t = (document.getElementById('slotCustomTitleInp').value || '').trim();
+                        var u = (document.getElementById('slotCustomUrlInp').value || '').trim();
+                        if (!u) return;
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.updateHomeSlot === 'function') {
+                            homeLayout = JSON.parse(window.SenseysGeminiBridge.updateHomeSlot(activeSlotIndex, 'custom', t, '', u));
+                        }
+                        closeSlotPicker();
+                        renderHomeLayout();
+                    }
+
+                    function renderHomeFavorites() {
+                        var row = document.getElementById('favPillsRow');
+                        if (!row) return;
+                        var html =
+                            '<span id="btnHomeWeatherBriefing" class="fav-pill fav-pill-weather" onclick="triggerHomeWeatherBriefing()">' +
+                            '<span>🌤️</span><span>Hava &amp; Gün Özeti</span>' +
+                            '</span>' +
+                            '<a class="fav-pill fav-pill-music" href="senseys://music">' +
+                            '<span>🎵</span><span>Müzik Çalar</span>' +
+                            '</a>' +
+                            '<a class="fav-pill fav-pill-apps" href="senseys://apps">' +
+                            '<span>📱</span><span>Telefon Uygulamaları</span>' +
+                            '</a>' +
+                            '<a class="fav-pill fav-pill-gemini" href="senseys://gemini">' +
+                            '<span>✨</span><span>Gemini Sesli AI</span>' +
+                            '</a>' +
+                            '<a class="fav-pill fav-pill-chatgpt" href="senseys://chatgpt">' +
+                            '<span>🤖</span><span>ChatGPT Sesli AI</span>' +
+                            '</a>';
+
+                        for (var i = 0; i < homeFavs.length; i++) {
+                            var f = homeFavs[i];
+                            if (favEditMode) {
+                                html += '<span class="fav-pill" onclick="deleteFavById(\'' + escFavHtml(f.id) + '\')">' +
+                                    '<span>' + escFavHtml(f.icon || '⭐') + '</span>' +
+                                    '<span>' + escFavHtml(f.title) + '</span>' +
+                                    '<span class="fav-del-x">✕</span>' +
+                                    '</span>';
+                            } else {
+                                html += '<a class="fav-pill" href="' + escFavHtml(f.url) + '">' +
+                                    '<span>' + escFavHtml(f.icon || '⭐') + '</span>' +
+                                    '<span>' + escFavHtml(f.title) + '</span>' +
+                                    '</a>';
+                            }
+                        }
+
+                        html += '<span class="fav-pill fav-pill-add" onclick="openAddFavoriteModal()">➕ Favori Ekle</span>';
+                        if (homeFavs.length > 0) {
+                            html += '<span class="fav-pill" style="font-size:11.5px; padding:8px 11px; opacity:0.85;" onclick="toggleFavEditMode()">' +
+                                (favEditMode ? '✔ Bitti' : '✏️') + '</span>';
+                        }
+                        html += '<span class="fav-pill" style="font-size:11.5px; padding:8px 11px; border-color:rgba(128,216,255,0.4); color:#80d8ff;" onclick="toggleHomeCustomizeMode()">🎨 Özelleştir</span>';
+                        row.innerHTML = html;
+                        updateHomeBriefingPillUi();
+                    }
+
+                    window.openAddFavoriteModal = function() {
+                        var modal = document.getElementById('favAddModal');
+                        if (!modal) return;
+                        modal.classList.toggle('open');
+                        if (modal.classList.contains('open')) {
+                            var inp = document.getElementById('favTitleInput');
+                            try { inp.focus(); } catch (e) {}
+                            window.__senseysLastInput = inp;
+                        }
+                    };
+
+                    function toggleFavEditMode() {
+                        favEditMode = !favEditMode;
+                        renderHomeFavorites();
+                    }
+
+                    function saveNewFavorite() {
+                        var t = (document.getElementById('favTitleInput').value || '').trim();
+                        var u = (document.getElementById('favUrlInput').value || '').trim();
+                        if (!u) return;
+                        if (window.SenseysGeminiBridge) {
+                            homeFavs = JSON.parse(window.SenseysGeminiBridge.addFavorite(t, u));
+                        }
+                        document.getElementById('favTitleInput').value = '';
+                        document.getElementById('favUrlInput').value = '';
+                        document.getElementById('favAddModal').classList.remove('open');
+                        renderHomeFavorites();
+                    }
+
+                    function quickAddFav(title, url) {
+                        if (window.SenseysGeminiBridge) {
+                            homeFavs = JSON.parse(window.SenseysGeminiBridge.addFavorite(title, url));
+                        }
+                        document.getElementById('favAddModal').classList.remove('open');
+                        renderHomeFavorites();
+                    }
+
+                    function deleteFavById(id) {
+                        if (window.SenseysGeminiBridge) {
+                            homeFavs = JSON.parse(window.SenseysGeminiBridge.removeFavorite(id));
+                        }
+                        if (homeFavs.length === 0) favEditMode = false;
+                        renderHomeFavorites();
+                    }
+
+                    function openFavKeyboard(fallbackInputId) {
+                        var active = document.activeElement;
+                        var allowedIds = ['favTitleInput', 'favUrlInput', 'slotCustomTitleInp', 'slotCustomUrlInp'];
+                        if (!active || allowedIds.indexOf(active.id) === -1) {
+                            var inp = document.getElementById(fallbackInputId || 'favUrlInput');
+                            if (inp) {
+                                try { inp.focus(); } catch (e) {}
+                                window.__senseysLastInput = inp;
+                            }
+                        }
+                        if (window.SenseysGeminiBridge) {
+                            window.SenseysGeminiBridge.openInAppKeyboard();
+                        }
+                    }
+
+                    (function initHomeFavs() {
+                        try {
+                            if (window.SenseysGeminiBridge) {
+                                if (typeof window.SenseysGeminiBridge.getFavoritesJson === 'function') {
+                                    homeFavs = JSON.parse(window.SenseysGeminiBridge.getFavoritesJson());
+                                }
+                                if (typeof window.SenseysGeminiBridge.getHomeLayoutJson === 'function') {
+                                    homeLayout = JSON.parse(window.SenseysGeminiBridge.getHomeLayoutJson());
+                                }
+                            }
+                        } catch (e) {}
+                        renderHomeLayout();
+                        renderHomeFavorites();
+                    })();
                 </script>
             </body>
             </html>
@@ -3823,13 +6585,26 @@ class BrowserController(
             """<span class="switch off"><span class="knob"></span></span>"""
         }
 
+        val initialEqJson = JSONObject().apply {
+            put("enabled", SoundEqualizerManager.isEnabled(ctx))
+            put("presetId", SoundEqualizerManager.getCurrentPresetId(ctx))
+            val bArr = org.json.JSONArray()
+            for (b in SoundEqualizerManager.getBandsDb(ctx)) bArr.put(b)
+            put("bands", bArr)
+        }.toString().replace("</", "<\\/")
+
+        val savedVideoPref = ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
+            .getString("video_pref_selected_ui", null) ?: getVideoFitMode()
+        val initialVideoFitQuoted = JSONObject.quote(savedVideoPref)
+        val initialHomeLayoutJson = HomeFavoritesManager.buildHomeLayoutJson(ctx).replace("</", "<\\/")
+
         return """
             <!DOCTYPE html>
             <html lang="tr">
             <head>
                 <meta charset="UTF-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                <title>Ayarlar &amp; Android Auto</title>
+                <title>Tüm Ayarlar &amp; Kontrol Merkezi</title>
                 <style>
                     * {
                         box-sizing: border-box;
@@ -3839,45 +6614,197 @@ class BrowserController(
                         -webkit-user-select: none;
                         -webkit-tap-highlight-color: transparent;
                     }
+                    input, textarea {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
+                    }
                     html, body {
                         width: 100%;
                         min-height: 100%;
+                        overflow-x: hidden;
+                        overflow-y: auto;
+                        -webkit-overflow-scrolling: touch;
                         background: radial-gradient(circle at top, #172133 0%, #0d1017 80%);
                         color: #f1f5f9;
                         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
                     }
                     body {
-                        padding: 16px 14px 36px 14px;
+                        padding: 12px 14px 42px 14px;
                         display: flex;
                         justify-content: center;
                     }
                     .wrap {
                         width: 100%;
-                        max-width: 960px;
+                        max-width: 1020px;
                         display: flex;
                         flex-direction: column;
                         gap: 16px;
                     }
                     .top-bar {
+                        position: sticky;
+                        top: 8px;
+                        z-index: 200;
                         display: flex;
                         align-items: center;
                         justify-content: space-between;
-                        gap: 10px;
+                        gap: 12px;
                         flex-wrap: wrap;
-                        background: rgba(255, 255, 255, 0.04);
-                        border: 1px solid rgba(255, 255, 255, 0.1);
+                        background: rgba(15, 23, 42, 0.94);
+                        backdrop-filter: blur(8px);
+                        -webkit-backdrop-filter: blur(8px);
+                        border: 1px solid rgba(0, 229, 255, 0.32);
                         border-radius: 16px;
-                        padding: 14px 16px;
+                        padding: 11px 14px;
+                        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+                    }
+                    .top-left-group {
+                        display: flex;
+                        align-items: center;
+                        gap: 12px;
+                        min-width: 0;
+                        flex: 1;
+                    }
+                    .home-back-btn {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                        padding: 10px 14px;
+                        border-radius: 12px;
+                        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+                        border: 1px solid rgba(147, 197, 253, 0.55);
+                        color: #ffffff;
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        text-decoration: none;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                    }
+                    .home-back-btn:active {
+                        transform: scale(0.96);
                     }
                     .top-title {
-                        font-size: 18px;
-                        font-weight: 800;
+                        font-size: 17.5px;
+                        font-weight: 900;
                         color: #ffffff;
                     }
                     .top-sub {
-                        font-size: 12px;
+                        font-size: 11.5px;
                         color: #94a3b8;
                         margin-top: 2px;
+                    }
+                    .eq-presets-grid {
+                        display: grid;
+                        grid-template-columns: repeat(6, minmax(0, 1fr));
+                        gap: 8px;
+                    }
+                    .eq-preset-btn {
+                        padding: 11px 8px;
+                        border-radius: 12px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.06);
+                        color: #f8fafc;
+                        font-size: 12.5px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        text-align: center;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .eq-preset-btn:active {
+                        transform: scale(0.96);
+                    }
+                    .eq-preset-btn.active {
+                        background: linear-gradient(135deg, #00897b 0%, #00695c 100%);
+                        border-color: #64ffda;
+                        color: #ffffff;
+                    }
+                    .eq-preset-btn.active-bass {
+                        background: linear-gradient(135deg, #ff6d00 0%, #d84315 100%);
+                        border-color: #ffd180;
+                        color: #ffffff;
+                    }
+                    .eq-band-row {
+                        display: flex;
+                        align-items: center;
+                        gap: 12px;
+                        padding: 8px 12px;
+                        border-radius: 12px;
+                        background: rgba(255, 255, 255, 0.04);
+                    }
+                    .eq-band-label {
+                        width: 86px;
+                        font-size: 12.5px;
+                        font-weight: 800;
+                        color: #cbd5e1;
+                        flex-shrink: 0;
+                    }
+                    .eq-band-slider {
+                        flex: 1;
+                        min-width: 0;
+                        height: 8px;
+                        accent-color: #00e5ff;
+                        cursor: pointer;
+                    }
+                    .eq-band-val {
+                        width: 56px;
+                        text-align: right;
+                        font-size: 12.5px;
+                        font-weight: 900;
+                        color: #ffd54f;
+                        font-variant-numeric: tabular-nums;
+                        flex-shrink: 0;
+                    }
+                    .video-modes-grid {
+                        display: grid;
+                        grid-template-columns: repeat(4, minmax(0, 1fr));
+                        gap: 9px;
+                    }
+                    .vid-mode-btn {
+                        padding: 13px 10px;
+                        border-radius: 13px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.06);
+                        color: #f8fafc;
+                        font-size: 13px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        gap: 4px;
+                        text-align: center;
+                    }
+                    .vid-mode-btn.active {
+                        background: linear-gradient(135deg, #00897b 0%, #004d40 100%);
+                        border-color: #64ffda;
+                    }
+                    .quick-modules-grid {
+                        display: grid;
+                        grid-template-columns: repeat(4, minmax(0, 1fr));
+                        gap: 9px;
+                    }
+                    .quick-mod-link {
+                        padding: 12px 11px;
+                        border-radius: 13px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.06);
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 800;
+                        text-decoration: none;
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        min-width: 0;
+                    }
+                    .quick-mod-link span {
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    }
+                    .quick-mod-link:active {
+                        transform: scale(0.97);
                     }
                     .badge {
                         font-size: 11px;
@@ -4057,17 +6984,269 @@ class BrowserController(
                         .btn-primary, .btn-hybrid {
                             grid-column: span 1;
                         }
+                        .eq-presets-grid {
+                            grid-template-columns: repeat(3, minmax(0, 1fr));
+                        }
+                        .video-modes-grid {
+                            grid-template-columns: repeat(2, minmax(0, 1fr));
+                        }
+                        .quick-modules-grid {
+                            grid-template-columns: repeat(2, minmax(0, 1fr));
+                        }
                     }
                 </style>
             </head>
             <body>
                 <div class="wrap">
                     <div class="top-bar">
-                        <div>
-                            <div class="top-title">⚙️ Ayarlar &amp; Android Auto Merkezi</div>
-                            <div class="top-sub">Shizuku Kurulum Sihirbazı • Görünürlük Kontrolü • Araç Hareket Halinde Çalışma Ayarları</div>
+                        <div class="top-left-group">
+                            <a class="home-back-btn" href="senseys://home">🏠 Ana Ekran</a>
+                            <div>
+                                <div class="top-title">⚙️ Tüm Ayarlar &amp; Kontrol Merkezi</div>
+                                <div class="top-sub">Ekolayzer • Video Ekran Oranı • Ana Ekran Görünümü • Karşılama • Android Auto</div>
+                            </div>
                         </div>
                         $visibilityBadge
+                    </div>
+
+                    <!-- SANDVİÇ MENÜ 1: 5-BANT SES EKOLAYZER & SÜPER BASS -->
+                    <div class="section" style="border-color: rgba(255, 145, 0, 0.4); background: linear-gradient(135deg, rgba(62, 30, 18, 0.42) 0%, rgba(21, 27, 40, 0.94) 100%);">
+                        <div class="section-header">
+                            <div>
+                                <div class="section-title" style="color: #ffd180;">🎛️ Ses Ekolayzer &amp; Süper Bass</div>
+                                <div id="fsEqSubtitle" class="section-desc" style="margin-top:3px;">Aktif şablon ve 5 bant donanım ses filtresi</div>
+                            </div>
+                            <button id="fsEqToggleBtn" type="button" class="btn" style="padding:9px 16px; min-width:110px;" onclick="fsToggleEq()">
+                                KAPALI ○
+                            </button>
+                        </div>
+
+                        <div class="eq-presets-grid">
+                            <button id="fsEqPreset_super_bass" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('super_bass')">🔥 Süper Bass</button>
+                            <button id="fsEqPreset_pop" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('pop')">🎵 Pop</button>
+                            <button id="fsEqPreset_rock" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('rock')">🎸 Rock</button>
+                            <button id="fsEqPreset_vocal" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('vocal')">🎙️ Vokal</button>
+                            <button id="fsEqPreset_cinema" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('cinema')">🎬 Sinema</button>
+                            <button id="fsEqPreset_flat" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('flat')">⚖️ Düz</button>
+                        </div>
+
+                        <div style="display:flex; flex-direction:column; gap:7px;">
+                            <div class="eq-band-row">
+                                <span class="eq-band-label">Bas 60Hz</span>
+                                <input id="fsEqBand_0" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="10" oninput="fsOnBandInput(0, this.value)" />
+                                <span id="fsEqVal_0" class="eq-band-val">+10 dB</span>
+                            </div>
+                            <div class="eq-band-row">
+                                <span class="eq-band-label">Alt 230Hz</span>
+                                <input id="fsEqBand_1" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="7" oninput="fsOnBandInput(1, this.value)" />
+                                <span id="fsEqVal_1" class="eq-band-val">+7 dB</span>
+                            </div>
+                            <div class="eq-band-row">
+                                <span class="eq-band-label">Orta 910Hz</span>
+                                <input id="fsEqBand_2" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="0" oninput="fsOnBandInput(2, this.value)" />
+                                <span id="fsEqVal_2" class="eq-band-val">0 dB</span>
+                            </div>
+                            <div class="eq-band-row">
+                                <span class="eq-band-label">Üst 3.6kHz</span>
+                                <input id="fsEqBand_3" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="2" oninput="fsOnBandInput(3, this.value)" />
+                                <span id="fsEqVal_3" class="eq-band-val">+2 dB</span>
+                            </div>
+                            <div class="eq-band-row">
+                                <span class="eq-band-label">Tiz 14kHz</span>
+                                <input id="fsEqBand_4" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="4" oninput="fsOnBandInput(4, this.value)" />
+                                <span id="fsEqVal_4" class="eq-band-val">+4 dB</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SANDVİÇ MENÜ 2: VİDEO EKRAN BOYUTU & ORAN SEÇENEKLERİ -->
+                    <div class="section">
+                        <div class="section-header">
+                            <div class="section-title">📺 Video Ekran Boyutu &amp; Oran Seçenekleri</div>
+                            <span id="fsVideoModeBadge" class="badge badge-ok">📐 Ekrana Sığdır</span>
+                        </div>
+                        <div class="section-desc">
+                            YouTube ve Canlı TV videolarında tam ekran izlerken kullanılacak varsayılan görüntüleme oranını seçin:
+                        </div>
+                        <div class="video-modes-grid">
+                            <button id="fsVid_standard" type="button" class="vid-mode-btn" onclick="fsSelectVideoMode('standard')">
+                                <span>▢ Standart</span>
+                                <span style="font-size:10.5px; color:#94a3b8; font-weight:600;">Normal Pencere</span>
+                            </button>
+                            <button id="fsVid_contain" type="button" class="vid-mode-btn" onclick="fsSelectVideoMode('contain')">
+                                <span>📐 Ekrana Sığdır</span>
+                                <span style="font-size:10.5px; color:#94a3b8; font-weight:600;">Orijinal Oran</span>
+                            </button>
+                            <button id="fsVid_fill" type="button" class="vid-mode-btn" onclick="fsSelectVideoMode('fill')">
+                                <span>↔ Tam Doldur</span>
+                                <span style="font-size:10.5px; color:#94a3b8; font-weight:600;">Ekranı Kapla</span>
+                            </button>
+                            <button id="fsVid_cover" type="button" class="vid-mode-btn" onclick="fsSelectVideoMode('cover')">
+                                <span>🔍 Yakınlaştır</span>
+                                <span style="font-size:10.5px; color:#94a3b8; font-weight:600;">Kenarları Doldur</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- SANDVİÇ MENÜ 3: ANA EKRAN ÖZELLEŞTİRME & GÖRÜNÜM -->
+                    <div class="section">
+                        <div class="section-header">
+                            <div class="section-title">🎨 Ana Ekran Görünümü &amp; Özelleştirme</div>
+                        </div>
+                        <div class="setting-item" style="cursor:pointer;" onclick="fsToggleHomeFavoritesBar()">
+                            <div class="setting-text">
+                                <div class="setting-name">⭐ Ana Ekranda Alt Favoriler Alanını Göster</div>
+                                <div class="setting-sub">Kapatıldığında ana ekrandaki alt favoriler ve hızlı kısayol şeridi tamamen gizlenir.</div>
+                            </div>
+                            <span id="fsFavBarSwitch" class="switch on"><span class="knob"></span></span>
+                        </div>
+                        <div class="btn-grid">
+                            <a class="btn" style="background:linear-gradient(135deg, #1e40af 0%, #1e3a8a 100%); border-color:rgba(147,197,253,0.5);" href="senseys://home-customize">
+                                🎨 Ana Butonları Değiştir / Boş Bırak
+                            </a>
+                            <button type="button" class="btn" style="background:rgba(239,68,68,0.18); border-color:rgba(252,165,165,0.45); color:#fecaca;" onclick="fsResetHomeDefault()">
+                                🔄 Varsayılan Ana Ekran Görünümüne Dön
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- SANDVİÇ MENÜ 4: TÜM HIZLI MENÜ MODÜLLERİ -->
+                    <div class="section">
+                        <div class="section-header">
+                            <div class="section-title">🧭 Hızlı Menü &amp; Tüm Modüller</div>
+                        </div>
+                        <div class="quick-modules-grid">
+                            <a class="quick-mod-link" style="background:rgba(183,28,28,0.35); border-color:rgba(248,113,113,0.4);" href="$URL_YOUTUBE"><span>▶ YouTube</span></a>
+                            <a class="quick-mod-link" style="background:rgba(173,20,87,0.35); border-color:rgba(244,114,182,0.4);" href="$URL_YOUTUBE_MUSIC"><span>🎵 YouTube Music</span></a>
+                            <a class="quick-mod-link" style="background:rgba(21,101,192,0.35); border-color:rgba(147,197,253,0.4);" href="senseys://assistant"><span>🎙️ Sesli Asistan</span></a>
+                            <a class="quick-mod-link" style="background:rgba(124,58,237,0.35); border-color:rgba(196,181,253,0.4);" href="senseys://music"><span>🎶 Müzik Çalar</span></a>
+                            <a class="quick-mod-link" style="background:rgba(30,64,175,0.35); border-color:rgba(147,197,253,0.4);" href="senseys://apps"><span>📱 Telefon Uygulamaları</span></a>
+                            <a class="quick-mod-link" style="background:rgba(0,105,92,0.35); border-color:rgba(94,234,212,0.4);" href="senseys://livetv"><span>📺 Canlı TV &amp; IPTV</span></a>
+                            <a class="quick-mod-link" style="background:rgba(230,81,0,0.35); border-color:rgba(253,186,116,0.4);" href="senseys://radio"><span>📻 Online Radyo</span></a>
+                            <a class="quick-mod-link" style="background:rgba(69,39,160,0.35); border-color:rgba(196,181,253,0.4);" href="senseys://gemini"><span>✨ Gemini Sesli AI</span></a>
+                            <a class="quick-mod-link" style="background:rgba(14,124,97,0.35); border-color:rgba(110,231,183,0.4);" href="senseys://chatgpt"><span>🤖 ChatGPT Sesli AI</span></a>
+                            <a class="quick-mod-link" style="background:rgba(106,27,154,0.35); border-color:rgba(216,180,254,0.4);" href="senseys://welcome"><span>👋 Karşılama Ayarları</span></a>
+                            <a class="quick-mod-link" href="https://www.google.com"><span>🌐 Google Arama</span></a>
+                            <a class="quick-mod-link" style="background:rgba(37,99,235,0.28); border-color:rgba(147,197,253,0.45);" href="senseys://home"><span>🏠 Ana Ekrana Dön</span></a>
+                        </div>
+                    </div>
+
+                    <!-- HIZLI KISAYOL: SESLİ KARŞILAMA MESAJI MENÜSÜ -->
+                    <div class="section" style="border-color: rgba(186, 104, 200, 0.45); background: linear-gradient(135deg, rgba(74, 20, 140, 0.36) 0%, rgba(21, 27, 40, 0.92) 100%);">
+                        <div class="section-header">
+                            <div class="section-title" style="color: #e1bee7;">👋 Arabaya Biniş Sesli Karşılama &amp; Hava Durumu</div>
+                            <span class="badge ${if (WelcomeVoiceManager.isEnabled(ctx)) "badge-ok" else "badge-warn"}">
+                                ${if (WelcomeVoiceManager.isEnabled(ctx)) "🔊 AKTİF" else "🔇 KAPALI"}
+                            </span>
+                        </div>
+
+                        <a class="setting-item" href="senseys://aa-action?cmd=toggle-welcome-voice">
+                            <div class="setting-text">
+                                <div class="setting-name">👋 Arabaya Binişte Sesli Karşılama Mesajı</div>
+                                <div class="setting-sub">Arabaya bindiğinizde araç hoparlöründen sesli karşılama mesajını tek tıkla açar veya kapatır.</div>
+                            </div>
+                            ${toggleChip(WelcomeVoiceManager.isEnabled(ctx))}
+                        </a>
+
+                        <a class="setting-item" href="senseys://aa-action?cmd=toggle-welcome-weather">
+                            <div class="setting-text">
+                                <div class="setting-name">🌤️ Hava Durumu, Yağış Uyarısı ve Gün Özeti Mesajı</div>
+                                <div class="setting-sub">Karşılama cümlesinden sonra okunan sıcaklık, yağış ihtimali ve gün özeti bilgisini tek tıkla açar veya kapatır.</div>
+                            </div>
+                            ${toggleChip(WelcomeVoiceManager.isWeatherMasterEnabled(ctx))}
+                        </a>
+
+                        ${run {
+                            val wSum = SmartWeatherHelper.getWeatherStatusSummary(ctx)
+                            val modeText = if (wSum.locationMode == SmartWeatherHelper.LOC_MODE_MANUAL) {
+                                "Sabit İl / İlçe"
+                            } else if (wSum.hasLocationPermission) {
+                                "Otomatik GPS Konumu"
+                            } else {
+                                "Otomatik GPS (İzin Bekleniyor)"
+                            }
+                            val tempSub = if (wSum.hasData && wSum.currentTempC != null) {
+                                " • Şu an ${wSum.currentTempC}°C${wSum.currentDesc?.let { ", $it" } ?: ""}"
+                            } else {
+                                ""
+                            }
+                            """
+                            <a class="setting-item" href="senseys://aa-action?cmd=open-welcome-city">
+                                <div class="setting-text">
+                                    <div class="setting-name">📍 Seçili İl / İlçe: <span style="color:#80d8ff;">${escapeHtmlText(wSum.locationLabel)}</span></div>
+                                    <div class="setting-sub">${escapeHtmlText(modeText + tempSub)} — Değiştirmek için dokunun.</div>
+                                </div>
+                                <span class="chip chip-ok" style="background:rgba(0,229,255,0.16); border-color:rgba(128,216,255,0.5); color:#80d8ff;">🏙️ Değiştir</span>
+                            </a>
+                            """.trimIndent()
+                        }}
+
+                        <div class="section-desc" style="color: #e2e8f0;">
+                            🎙️ Şu anki karşılama önizlemesi:<br/>
+                            <strong id="settingsWelcomePreview" style="display:block; margin-top:6px; padding:11px 13px; border-radius:12px; background:rgba(10,14,23,0.72); border:1px solid rgba(0,229,255,0.28); color:#f8fafc; font-size:14px; line-height:1.45;">"${escapeHtmlText(SmartWeatherHelper.composeGreetingSpeech(ctx, forPreview = true))}"</strong>
+                        </div>
+
+                        <!-- AYARLAR MENÜSÜNDEN DOĞRUDAN KARŞILAMA METNİ DÜZENLEME PANELİ -->
+                        <div style="display:flex; flex-direction:column; gap:10px; padding:13px; border-radius:14px; background:rgba(15,23,42,0.75); border:1px solid rgba(186,104,200,0.35);">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                                <span style="font-size:13.5px; font-weight:800; color:#e1bee7;">✍️ Karşılama Metnini Buradan Değiştirin</span>
+                                <span id="settingsSaveStatus" style="font-size:12px; font-weight:700; color:#69f0ae;"></span>
+                            </div>
+
+                            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                <span style="font-size:12px; font-weight:700; color:#cbd5e1;">👤 Hitap İsmi:</span>
+                                <input
+                                    id="settingsUserTitleInput"
+                                    type="text"
+                                    maxlength="80"
+                                    value="${escapeHtmlText(WelcomeVoiceManager.getUserTitle(ctx))}"
+                                    placeholder="Örn: Şevki Abi"
+                                    style="flex:1; min-width:160px; padding:9px 12px; border-radius:10px; border:1px solid rgba(186,104,200,0.45); background:#10141f; color:#ffffff; font-size:14px; font-weight:700; outline:none;" />
+                            </div>
+
+                            <textarea
+                                id="settingsTemplateInput"
+                                rows="3"
+                                maxlength="450"
+                                placeholder="Karşılama metni veya şablonu yazın..."
+                                style="width:100%; padding:11px 13px; border-radius:12px; border:2px solid rgba(186,104,200,0.45); background:#10141f; color:#ffffff; font-size:14.5px; font-weight:700; line-height:1.42; outline:none; font-family:inherit; resize:vertical;">${escapeHtmlText(WelcomeVoiceManager.getGreetingTemplate(ctx))}</textarea>
+
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                                <span style="font-size:11px; color:#94a3b8; font-weight:700;">Değişken ekle:</span>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{hitap}')">+ {hitap}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{isim}')">+ {isim}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{tarih}')">+ {tarih}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{konum}')">+ {konum}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{derece}')">+ {derece}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{min}')">+ {min}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{max}')">+ {max}</button>
+                                <button type="button" class="btn" style="padding:5px 9px; font-size:11px; border-radius:999px;" onclick="insertSettingsTag('{yagis}')">+ {yagis}</button>
+                            </div>
+
+                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                <button type="button" class="btn" style="padding:8px 12px; font-size:12px;" onclick="startSettingsDictation()">🎤 Sesle Yazdır</button>
+                                <button type="button" class="btn" data-keep-kb="1" style="padding:8px 12px; font-size:12px;" onclick="openSettingsCarKeyboard('settingsTemplateInput', event)">⌨️ Araç Klavyesi</button>
+                                <button type="button" class="btn" style="padding:8px 12px; font-size:12px;" onclick="resetSettingsWelcomeTemplate()">🔄 Varsayılan Metne Dön</button>
+                            </div>
+
+                            <div class="btn-grid">
+                                <button type="button" class="btn" style="background:linear-gradient(135deg, #00c853 0%, #00897b 100%); border-color:rgba(105,240,174,0.5);" onclick="saveSettingsWelcomeTemplate(true)">
+                                    💾 Metni Kaydet
+                                </button>
+                                <button type="button" class="btn" style="background:linear-gradient(135deg, #8e24aa 0%, #3949ab 100%); border-color:rgba(225,190,231,0.55);" onclick="listenSettingsWelcomeTemplate()">
+                                    🔊 Kaydet ve Sesli Dinle
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="btn-grid">
+                            <a class="btn" style="background: rgba(142, 36, 170, 0.22); border-color: rgba(225, 190, 231, 0.45);" href="senseys://welcome">
+                                ⚙️ Tüm Karşılama &amp; Süre Ayarları
+                            </a>
+                            <a class="btn" style="background: rgba(0, 176, 255, 0.16); border-color: rgba(128, 216, 255, 0.45); color: #e0f7fa;" href="senseys://aa-action?cmd=open-welcome-city">
+                                🏙️ Hava Durumu İl / İlçe Seç (${escapeHtmlText(SmartWeatherHelper.getWeatherStatusSummary(ctx).locationLabel)})
+                            </a>
+                        </div>
                     </div>
 
                     <!-- BÖLÜM 1: KURULUM & SHIZUKU KONTROLÜ -->
@@ -4192,6 +7371,1779 @@ class BrowserController(
                         </div>
                     </div>
                 </div>
+                <script>
+                    (function() {
+                        var tplInput = document.getElementById('settingsTemplateInput');
+                        var titleInput = document.getElementById('settingsUserTitleInput');
+                        var previewEl = document.getElementById('settingsWelcomePreview');
+                        var statusEl = document.getElementById('settingsSaveStatus');
+                        var statusTimer = null;
+
+                        [tplInput, titleInput].forEach(function(el) {
+                            if (!el) return;
+                            el.addEventListener('focus', function() {
+                                window.__senseysLastInput = el;
+                            });
+                        });
+
+                        function flashStatus(msg) {
+                            if (!statusEl) return;
+                            statusEl.textContent = msg || '';
+                            if (statusTimer) clearTimeout(statusTimer);
+                            statusTimer = setTimeout(function() {
+                                statusEl.textContent = '';
+                            }, 2500);
+                        }
+
+                        function applyWelcomeState(rawJson, syncFields) {
+                            if (!rawJson) return;
+                            try {
+                                var st = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+                                if (!st) return;
+                                if (previewEl && st.livePreview) {
+                                    previewEl.textContent = '"' + st.livePreview + '"';
+                                }
+                                if (syncFields) {
+                                    if (tplInput && st.greetingTemplate) tplInput.value = st.greetingTemplate;
+                                    if (titleInput && st.userTitle !== undefined) titleInput.value = st.userTitle;
+                                }
+                            } catch (e) {}
+                        }
+
+                        window.__onNativeWelcomeStateUpdated = function(jsonStr) {
+                            applyWelcomeState(jsonStr, false);
+                        };
+
+                        window.insertSettingsTag = function(tag) {
+                            if (!tplInput) return;
+                            var start = tplInput.selectionStart || tplInput.value.length;
+                            var end = tplInput.selectionEnd || tplInput.value.length;
+                            var cur = tplInput.value || '';
+                            var prefix = (start > 0 && cur.charAt(start - 1) !== ' ') ? ' ' : '';
+                            tplInput.value = cur.substring(0, start) + prefix + tag + cur.substring(end);
+                            try {
+                                tplInput.focus();
+                                var pos = start + prefix.length + tag.length;
+                                tplInput.setSelectionRange(pos, pos);
+                            } catch (e) {}
+                            window.__senseysLastInput = tplInput;
+                            window.saveSettingsWelcomeTemplate(false);
+                        };
+
+                        window.saveSettingsWelcomeTemplate = function(showToast) {
+                            var tplVal = tplInput ? (tplInput.value || '').trim() : '';
+                            var titleVal = titleInput ? (titleInput.value || '').trim() : '';
+                            if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.saveGreetingTemplate === 'function') {
+                                var res = window.SenseysWelcomeBridge.saveGreetingTemplate(tplVal, titleVal, !!showToast);
+                                applyWelcomeState(res, false);
+                                flashStatus('✅ Kaydedildi');
+                            }
+                        };
+
+                        window.listenSettingsWelcomeTemplate = function() {
+                            var tplVal = tplInput ? (tplInput.value || '').trim() : '';
+                            var titleVal = titleInput ? (titleInput.value || '').trim() : '';
+                            flashStatus('🔊 Seslendiriliyor...');
+                            if (window.SenseysWelcomeBridge) {
+                                if (typeof window.SenseysWelcomeBridge.testSpeakFull === 'function') {
+                                    window.SenseysWelcomeBridge.testSpeakFull(tplVal, '', titleVal);
+                                } else {
+                                    window.SenseysWelcomeBridge.testSpeak(tplVal, titleVal);
+                                }
+                            }
+                        };
+
+                        window.resetSettingsWelcomeTemplate = function() {
+                            if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.resetGreetingTemplate === 'function') {
+                                var res = window.SenseysWelcomeBridge.resetGreetingTemplate();
+                                applyWelcomeState(res, true);
+                                flashStatus('🔄 Varsayılan yüklendi');
+                            }
+                        };
+
+                        window.openSettingsCarKeyboard = function(inputId, ev) {
+                            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                            var el = document.getElementById(inputId || 'settingsTemplateInput');
+                            if (el) {
+                                try { el.focus(); } catch (e) {}
+                                window.__senseysLastInput = el;
+                            }
+                            if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.openInAppKeyboard === 'function') {
+                                window.SenseysWelcomeBridge.openInAppKeyboard();
+                            }
+                        };
+
+                        window.startSettingsDictation = function() {
+                            if (tplInput) {
+                                try { tplInput.focus(); } catch (e) {}
+                                window.__senseysLastInput = tplInput;
+                            }
+                            if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.startVoiceSearch === 'function') {
+                                window.SenseysMediaBridge.startVoiceSearch('welcome');
+                            }
+                        };
+
+                        window.__onWelcomeVoiceResult = function(spoken) {
+                            if (!tplInput || !spoken) return;
+                            tplInput.value = spoken;
+                            window.saveSettingsWelcomeTemplate(true);
+                        };
+
+                        /* Tam Ekran Ekolayzer, Video Oranı ve Ana Ekran Kontrolleri */
+                        var fsEqState = $initialEqJson;
+                        var fsVideoFit = $initialVideoFitQuoted;
+                        var fsHomeLayout = $initialHomeLayoutJson;
+
+                        function fmtDb(v) {
+                            var n = parseInt(v, 10) || 0;
+                            return (n > 0 ? '+' + n : '' + n) + ' dB';
+                        }
+
+                        function renderFsEq() {
+                            if (!fsEqState) return;
+                            var en = !!fsEqState.enabled;
+                            var pId = fsEqState.presetId || 'super_bass';
+                            var tBtn = document.getElementById('fsEqToggleBtn');
+                            var subEl = document.getElementById('fsEqSubtitle');
+                            if (tBtn) {
+                                tBtn.textContent = en ? 'AÇIK ●' : 'KAPALI ○';
+                                tBtn.style.background = en ? 'linear-gradient(135deg, #00c853 0%, #009624 100%)' : 'rgba(55, 71, 79, 0.85)';
+                                tBtn.style.borderColor = en ? 'rgba(185, 246, 202, 0.65)' : 'rgba(255, 255, 255, 0.16)';
+                            }
+                            var pNames = {
+                                'super_bass': '🔥 Süper Bass',
+                                'pop': '🎵 Pop',
+                                'rock': '🎸 Rock',
+                                'vocal': '🎙️ Vokal',
+                                'cinema': '🎬 Sinema',
+                                'flat': '⚖️ Düz (0 dB)'
+                            };
+                            var pTitle = pNames[pId] || '✍️ Manuel (Özel)';
+                            if (subEl) {
+                                subEl.textContent = en ? ('Aktif Şablon: ' + pTitle) : ('Ekolayzer Kapalı (' + pTitle + ')');
+                                subEl.style.color = en ? '#69f0ae' : '#94a3b8';
+                            }
+                            var pKeys = ['super_bass', 'pop', 'rock', 'vocal', 'cinema', 'flat'];
+                            for (var i = 0; i < pKeys.length; i++) {
+                                var k = pKeys[i];
+                                var el = document.getElementById('fsEqPreset_' + k);
+                                if (!el) continue;
+                                el.className = 'eq-preset-btn' + (pId === k ? (k === 'super_bass' ? ' active-bass' : ' active') : '');
+                            }
+                            var bands = fsEqState.bands || [0, 0, 0, 0, 0];
+                            for (var b = 0; b < 5; b++) {
+                                var dbVal = bands[b] || 0;
+                                var sl = document.getElementById('fsEqBand_' + b);
+                                var lb = document.getElementById('fsEqVal_' + b);
+                                if (sl) sl.value = dbVal;
+                                if (lb) lb.textContent = fmtDb(dbVal);
+                            }
+                        }
+
+                        window.fsToggleEq = function() {
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.toggleEqualizer === 'function') {
+                                fsEqState = JSON.parse(window.SenseysGeminiBridge.toggleEqualizer());
+                                renderFsEq();
+                            }
+                        };
+
+                        window.fsSelectEqPreset = function(presetId) {
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.selectEqualizerPreset === 'function') {
+                                fsEqState = JSON.parse(window.SenseysGeminiBridge.selectEqualizerPreset(presetId));
+                                renderFsEq();
+                            }
+                        };
+
+                        window.fsOnBandInput = function(bandIdx, rawVal) {
+                            var db = parseInt(rawVal, 10) || 0;
+                            var lb = document.getElementById('fsEqVal_' + bandIdx);
+                            if (lb) lb.textContent = fmtDb(db);
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setEqualizerBand === 'function') {
+                                fsEqState = JSON.parse(window.SenseysGeminiBridge.setEqualizerBand(bandIdx, db));
+                                var tBtn = document.getElementById('fsEqToggleBtn');
+                                if (tBtn && fsEqState.enabled) {
+                                    tBtn.textContent = 'AÇIK ●';
+                                    tBtn.style.background = 'linear-gradient(135deg, #00c853 0%, #009624 100%)';
+                                }
+                                var subEl = document.getElementById('fsEqSubtitle');
+                                if (subEl) {
+                                    subEl.textContent = 'Aktif Şablon: ✍️ Manuel (Özel)';
+                                    subEl.style.color = '#69f0ae';
+                                }
+                                var pKeys = ['super_bass', 'pop', 'rock', 'vocal', 'cinema', 'flat'];
+                                for (var i = 0; i < pKeys.length; i++) {
+                                    var el = document.getElementById('fsEqPreset_' + pKeys[i]);
+                                    if (el) el.className = 'eq-preset-btn';
+                                }
+                            }
+                        };
+
+                        function renderFsVideoMode() {
+                            var labels = {
+                                'standard': '▢ Standart',
+                                'contain': '📐 Ekrana Sığdır',
+                                'fill': '↔ Tam Doldur',
+                                'cover': '🔍 Yakınlaştır'
+                            };
+                            var badge = document.getElementById('fsVideoModeBadge');
+                            if (badge) badge.textContent = labels[fsVideoFit] || '📐 Ekrana Sığdır';
+                            var keys = ['standard', 'contain', 'fill', 'cover'];
+                            for (var i = 0; i < keys.length; i++) {
+                                var btn = document.getElementById('fsVid_' + keys[i]);
+                                if (btn) {
+                                    btn.className = 'vid-mode-btn' + (fsVideoFit === keys[i] ? ' active' : '');
+                                }
+                            }
+                        }
+
+                        window.fsSelectVideoMode = function(mode) {
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setVideoFitPreference === 'function') {
+                                fsVideoFit = window.SenseysGeminiBridge.setVideoFitPreference(mode);
+                            } else {
+                                fsVideoFit = mode;
+                            }
+                            renderFsVideoMode();
+                        };
+
+                        function renderFsHomeControls() {
+                            var showFavs = !(fsHomeLayout && fsHomeLayout.showFavoritesBar === false);
+                            var sw = document.getElementById('fsFavBarSwitch');
+                            if (sw) {
+                                sw.className = 'switch ' + (showFavs ? 'on' : 'off');
+                            }
+                        }
+
+                        window.fsToggleHomeFavoritesBar = function() {
+                            var cur = !(fsHomeLayout && fsHomeLayout.showFavoritesBar === false);
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setFavoritesBarVisible === 'function') {
+                                fsHomeLayout = JSON.parse(window.SenseysGeminiBridge.setFavoritesBarVisible(!cur));
+                            }
+                            renderFsHomeControls();
+                        };
+
+                        window.fsResetHomeDefault = function() {
+                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.resetHomeLayoutToDefault === 'function') {
+                                fsHomeLayout = JSON.parse(window.SenseysGeminiBridge.resetHomeLayoutToDefault());
+                            }
+                            renderFsHomeControls();
+                        };
+
+                        try {
+                            if (window.SenseysGeminiBridge) {
+                                if (typeof window.SenseysGeminiBridge.getEqualizerStateJson === 'function') {
+                                    fsEqState = JSON.parse(window.SenseysGeminiBridge.getEqualizerStateJson());
+                                }
+                                if (typeof window.SenseysGeminiBridge.getVideoFitPreference === 'function') {
+                                    fsVideoFit = window.SenseysGeminiBridge.getVideoFitPreference();
+                                }
+                                if (typeof window.SenseysGeminiBridge.getHomeLayoutJson === 'function') {
+                                    fsHomeLayout = JSON.parse(window.SenseysGeminiBridge.getHomeLayoutJson());
+                                }
+                            }
+                        } catch (e) {}
+                        renderFsEq();
+                        renderFsVideoMode();
+                        renderFsHomeControls();
+                    })();
+                </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun escapeHtmlText(text: String): String {
+        return text
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+
+    private fun buildWelcomeMessageHtml(): String {
+        val ctx = rootView.context
+        val initialJson = buildWelcomeStateJsonObject(ctx).toString().replace("</", "<\\/")
+        val trProvincesJson = TurkeyLocationsData.toJsonArrayString().replace("</", "<\\/")
+
+        return """
+            <!DOCTYPE html>
+            <html lang="tr">
+            <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+                <title>Akıllı Sesli Karşılama</title>
+                <style>
+                    * {
+                        box-sizing: border-box;
+                        margin: 0;
+                        padding: 0;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        -webkit-tap-highlight-color: transparent;
+                    }
+                    input, textarea {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
+                    }
+                    html, body {
+                        width: 100%;
+                        min-height: 100%;
+                        background: radial-gradient(circle at top, #1e1836 0%, #0d1017 78%);
+                        color: #f1f5f9;
+                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    }
+                    body {
+                        padding: 16px 14px 42px 14px;
+                        display: flex;
+                        justify-content: center;
+                    }
+                    .wrap {
+                        width: 100%;
+                        max-width: 920px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 14px;
+                    }
+                    .top-bar {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 12px;
+                        flex-wrap: wrap;
+                        background: rgba(255, 255, 255, 0.05);
+                        border: 1px solid rgba(255, 255, 255, 0.12);
+                        border-radius: 18px;
+                        padding: 14px 16px;
+                    }
+                    .top-title {
+                        font-size: 18.5px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    .top-sub {
+                        font-size: 12px;
+                        color: #cbd5e1;
+                        margin-top: 3px;
+                    }
+                    .top-actions {
+                        display: flex;
+                        align-items: center;
+                        gap: 10px;
+                    }
+                    .badge {
+                        font-size: 11px;
+                        font-weight: 800;
+                        padding: 6px 12px;
+                        border-radius: 999px;
+                        letter-spacing: 0.4px;
+                    }
+                    .badge-on {
+                        background: rgba(0, 200, 83, 0.2);
+                        border: 1px solid rgba(105, 240, 174, 0.55);
+                        color: #69f0ae;
+                    }
+                    .badge-off {
+                        background: rgba(148, 163, 184, 0.18);
+                        border: 1px solid rgba(148, 163, 184, 0.4);
+                        color: #cbd5e1;
+                    }
+                    .btn-home {
+                        padding: 9px 14px;
+                        border-radius: 12px;
+                        background: rgba(255, 255, 255, 0.08);
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 800;
+                        text-decoration: none;
+                    }
+                    .card {
+                        background: rgba(21, 27, 40, 0.92);
+                        border: 1px solid rgba(255, 255, 255, 0.11);
+                        border-radius: 18px;
+                        padding: 16px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 12px;
+                        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+                    }
+                    .preview-card {
+                        background: linear-gradient(135deg, rgba(88, 28, 135, 0.42) 0%, rgba(15, 23, 42, 0.95) 100%);
+                        border-color: rgba(192, 132, 252, 0.45);
+                    }
+                    .preview-quote {
+                        background: rgba(10, 14, 23, 0.72);
+                        border: 1px solid rgba(0, 229, 255, 0.28);
+                        border-radius: 14px;
+                        padding: 13px 15px;
+                        font-size: 15.5px;
+                        font-weight: 700;
+                        color: #f8fafc;
+                        line-height: 1.48;
+                    }
+                    .toggle-row {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 14px;
+                        cursor: pointer;
+                        padding: 6px 2px;
+                    }
+                    .addon-row {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 14px;
+                        cursor: pointer;
+                        padding: 12px 14px;
+                        border-radius: 14px;
+                        background: rgba(255, 255, 255, 0.04);
+                        border: 1px solid rgba(255, 255, 255, 0.08);
+                    }
+                    .addon-row:active {
+                        background: rgba(0, 229, 255, 0.09);
+                    }
+                    .toggle-title {
+                        font-size: 14.5px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    .toggle-desc {
+                        font-size: 12px;
+                        color: #94a3b8;
+                        margin-top: 3px;
+                        line-height: 1.38;
+                    }
+                    .switch {
+                        width: 52px;
+                        height: 28px;
+                        border-radius: 999px;
+                        padding: 3px;
+                        display: inline-flex;
+                        align-items: center;
+                        flex-shrink: 0;
+                        transition: background 0.15s ease;
+                    }
+                    .switch.on {
+                        background: #00c853;
+                        justify-content: flex-end;
+                    }
+                    .switch.off {
+                        background: #475569;
+                        justify-content: flex-start;
+                    }
+                    .knob {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 50%;
+                        background: #ffffff;
+                        box-shadow: 0 2px 5px rgba(0,0,0,0.35);
+                    }
+                    .section-label {
+                        font-size: 14px;
+                        font-weight: 800;
+                        color: #e1bee7;
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        flex-wrap: wrap;
+                    }
+                    .save-indicator {
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: #69f0ae;
+                        opacity: 0;
+                        transition: opacity 0.2s ease;
+                    }
+                    .save-indicator.visible {
+                        opacity: 1;
+                    }
+                    .tabs-2 {
+                        display: grid;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        gap: 8px;
+                    }
+                    .tab-btn {
+                        padding: 12px 12px;
+                        border-radius: 13px;
+                        background: rgba(255, 255, 255, 0.05);
+                        border: 1px solid rgba(255, 255, 255, 0.11);
+                        color: #cbd5e1;
+                        font-size: 13px;
+                        font-weight: 800;
+                        text-align: center;
+                        cursor: pointer;
+                    }
+                    .tab-btn.active {
+                        background: linear-gradient(135deg, #00b0ff 0%, #283593 100%);
+                        border-color: rgba(128, 216, 255, 0.65);
+                        color: #ffffff;
+                    }
+                    .text-input, .msg-textarea {
+                        width: 100%;
+                        padding: 13px 15px;
+                        border-radius: 14px;
+                        border: 2px solid rgba(186, 104, 200, 0.42);
+                        background: #10141f;
+                        color: #ffffff;
+                        font-size: 17px;
+                        font-weight: 700;
+                        line-height: 1.4;
+                        outline: none;
+                        font-family: inherit;
+                    }
+                    .msg-textarea {
+                        min-height: 78px;
+                        resize: vertical;
+                    }
+                    .text-input:focus, .msg-textarea:focus {
+                        border-color: #00e5ff;
+                        box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.18);
+                    }
+                    .mini-tools {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                    }
+                    .tool-btn {
+                        padding: 8px 12px;
+                        border-radius: 11px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.07);
+                        color: #f8fafc;
+                        font-size: 12px;
+                        font-weight: 700;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                    }
+                    .tool-btn:active {
+                        transform: scale(0.97);
+                    }
+                    .action-row {
+                        display: grid;
+                        grid-template-columns: 2fr 1fr;
+                        gap: 10px;
+                    }
+                    .btn-main {
+                        padding: 14px 16px;
+                        border-radius: 14px;
+                        border: 1px solid rgba(255, 255, 255, 0.18);
+                        color: #ffffff;
+                        font-size: 14.5px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 8px;
+                        text-align: center;
+                    }
+                    .btn-main:active {
+                        transform: scale(0.98);
+                    }
+                    .btn-listen {
+                        background: linear-gradient(135deg, #8e24aa 0%, #3949ab 100%);
+                        border-color: rgba(225, 190, 231, 0.55);
+                    }
+                    .btn-stop {
+                        background: rgba(255, 255, 255, 0.08);
+                        border-color: rgba(255, 255, 255, 0.18);
+                    }
+                    .btn-save {
+                        background: linear-gradient(135deg, #00c853 0%, #00897b 100%);
+                        border-color: rgba(105, 240, 174, 0.5);
+                        width: 100%;
+                    }
+                    .chips-wrap {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 7px;
+                    }
+                    .chip {
+                        padding: 8px 12px;
+                        border-radius: 999px;
+                        background: rgba(186, 104, 200, 0.14);
+                        border: 1px solid rgba(186, 104, 200, 0.35);
+                        color: #f3e5f5;
+                        font-size: 12px;
+                        font-weight: 700;
+                        cursor: pointer;
+                    }
+                    .chip:active {
+                        transform: scale(0.96);
+                        background: rgba(186, 104, 200, 0.3);
+                    }
+                    .weather-strip {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 10px;
+                        flex-wrap: wrap;
+                        padding: 12px 14px;
+                        border-radius: 14px;
+                        background: rgba(0, 229, 255, 0.08);
+                        border: 1px solid rgba(0, 229, 255, 0.28);
+                    }
+                    .city-search-row {
+                        display: flex;
+                        gap: 8px;
+                        align-items: center;
+                        flex-wrap: wrap;
+                    }
+                    .city-picker-box {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 10px;
+                        padding: 12px;
+                        border-radius: 14px;
+                        background: rgba(15, 23, 42, 0.78);
+                        border: 1px solid rgba(128, 216, 255, 0.25);
+                    }
+                    .loc-scroll-grid {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 7px;
+                        max-height: 215px;
+                        overflow-y: auto;
+                        padding: 4px 2px;
+                    }
+                    .loc-pill {
+                        padding: 8px 12px;
+                        border-radius: 11px;
+                        background: rgba(255, 255, 255, 0.06);
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        color: #e2e8f0;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                    }
+                    .loc-pill:active {
+                        transform: scale(0.96);
+                        background: rgba(0, 229, 255, 0.22);
+                    }
+                    .loc-pill.prov-pill {
+                        background: rgba(56, 189, 248, 0.11);
+                        border-color: rgba(56, 189, 248, 0.32);
+                        color: #e0f2fe;
+                    }
+                    .loc-pill.dist-pill {
+                        background: rgba(0, 200, 83, 0.12);
+                        border-color: rgba(105, 240, 174, 0.35);
+                        color: #dcfce7;
+                    }
+                    .loc-pill.active-loc {
+                        background: linear-gradient(135deg, #00897b 0%, #0277bd 100%);
+                        border-color: #80d8ff;
+                        color: #ffffff;
+                    }
+                    .picker-subbar {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        flex-wrap: wrap;
+                    }
+                    .mode-list {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 8px;
+                    }
+                    .mode-option {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 12px;
+                        padding: 12px 14px;
+                        border-radius: 13px;
+                        background: rgba(255, 255, 255, 0.04);
+                        border: 1px solid rgba(255, 255, 255, 0.09);
+                        cursor: pointer;
+                    }
+                    .mode-option.active {
+                        background: rgba(0, 229, 255, 0.11);
+                        border-color: rgba(0, 229, 255, 0.55);
+                    }
+                    .mode-name {
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        color: #f8fafc;
+                    }
+                    .mode-sub {
+                        font-size: 11.5px;
+                        color: #94a3b8;
+                        margin-top: 2px;
+                    }
+                    .radio-dot {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 50%;
+                        border: 2px solid #94a3b8;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                    }
+                    .mode-option.active .radio-dot {
+                        border-color: #00e5ff;
+                    }
+                    .mode-option.active .radio-dot::after {
+                        content: '';
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 50%;
+                        background: #00e5ff;
+                    }
+                    .delay-row {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                    }
+                    .delay-pill {
+                        flex: 1;
+                        min-width: 110px;
+                        padding: 10px 12px;
+                        border-radius: 12px;
+                        background: rgba(255, 255, 255, 0.05);
+                        border: 1px solid rgba(255, 255, 255, 0.11);
+                        color: #cbd5e1;
+                        font-size: 12.5px;
+                        font-weight: 800;
+                        text-align: center;
+                        cursor: pointer;
+                    }
+                    .delay-pill.active {
+                        background: rgba(142, 36, 170, 0.35);
+                        border-color: #ce93d8;
+                        color: #ffffff;
+                    }
+                    .hidden {
+                        display: none !important;
+                    }
+                    @media (max-width: 640px) {
+                        .tabs-2, .action-row {
+                            grid-template-columns: 1fr;
+                        }
+                        .city-search-row {
+                            flex-direction: column;
+                            align-items: stretch;
+                        }
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="wrap">
+                    <div class="top-bar">
+                        <div>
+                            <div class="top-title">👋 Akıllı Sesli Karşılama Asistanı</div>
+                            <div class="top-sub">Saate duyarlı hitap • Anlık sıcaklık • İlerleyen saatlerde yağış uyarısı • Günün özeti</div>
+                        </div>
+                        <div class="top-actions">
+                            <span id="statusBadge" class="badge badge-on">🔊 AKTİF</span>
+                            <a class="btn-home" href="senseys://home">🏠 Ana Ekran</a>
+                        </div>
+                    </div>
+
+                    <!-- CANLI ÖNİZLEME VE DİNLEME KARTI -->
+                    <div class="card preview-card">
+                        <div class="toggle-row" onclick="toggleWelcomeEnabled()">
+                            <div>
+                                <div class="toggle-title">🔊 Arabaya Binişte Sesli Karşılama</div>
+                                <div class="toggle-desc">Açık olduğunda arabaya bindiğinizde aşağıdaki metni araç hoparlöründen seslendirir.</div>
+                            </div>
+                            <span id="enabledSwitch" class="switch on"><span class="knob"></span></span>
+                        </div>
+
+                        <div class="toggle-row" style="border-top: 1px solid rgba(255,255,255,0.09); padding-top: 10px;" onclick="toggleWeatherMaster()">
+                            <div>
+                                <div class="toggle-title">🌤️ Hava Durumu ve Gün Özeti Mesajı</div>
+                                <div class="toggle-desc">Tek tıkla hava durumu, yağış ihtimali ve gün özeti okumasını açıp kapatır.</div>
+                            </div>
+                            <span id="weatherMasterSwitch" class="switch on"><span class="knob"></span></span>
+                        </div>
+
+                        <div id="topSelectedLocationBar" class="weather-strip" style="padding:10px 13px; cursor:pointer;" onclick="jumpToCityPicker()">
+                            <div style="display:flex; flex-direction:column; gap:2px;">
+                                <div id="topSelectedCityText" style="font-size:13.5px; font-weight:800; color:#80d8ff;">📍 Seçili İl / İlçe: Yükleniyor...</div>
+                                <div id="topSelectedCitySub" style="font-size:11.5px; color:#cbd5e1;">İl veya ilçe değiştirmek için dokunun</div>
+                            </div>
+                            <span class="tool-btn" style="padding:6px 11px; background:rgba(0,229,255,0.14); border-color:rgba(128,216,255,0.45); color:#e0f7fa;">🏙️ İl / İlçe Değiştir</span>
+                        </div>
+
+                        <div class="section-label" style="margin-top: 2px;">
+                            <span>🎙️ Şu An Söylenecek Karşılama Özeti:</span>
+                            <span id="saveIndicator" class="save-indicator">✅ Kaydedildi</span>
+                        </div>
+                        <div id="livePreviewBox" class="preview-quote"></div>
+
+                        <div class="action-row">
+                            <button type="button" class="btn-main btn-listen" onclick="listenSmartPreview()">
+                                🔊 Kaydet ve Şimdi Sesli Dinle
+                            </button>
+                            <button type="button" class="btn-main btn-stop" onclick="stopSpeakingNow()">
+                                ⏹ Durdur
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- HİTAP / KARŞILAMA ŞABLONU SEÇİMİ -->
+                    <div class="card">
+                        <div class="section-label">1. Karşılama Metni &amp; Şablon Düzenleme</div>
+                        <div class="tabs-2">
+                            <div id="tabSmartTime" class="tab-btn" onclick="selectGreetingStyle(true)">
+                                🕒 Akıllı Şablon (Saat + Hava Durumu)
+                            </div>
+                            <div id="tabCustomFixed" class="tab-btn" onclick="selectGreetingStyle(false)">
+                                ✍️ Sadece Sabit Özel Cümle
+                            </div>
+                        </div>
+
+                        <!-- Akıllı Şablon & Saate Göre Hitap Kutusu -->
+                        <div id="smartTimeBox" style="display:flex; flex-direction:column; gap:10px;">
+                            <div style="font-size:12px; color:#94a3b8; line-height:1.45;">
+                                Karşılama metnini aşağıdan dilediğiniz gibi değiştirebilirsiniz. <code>{hitap}</code> saate göre otomatik <strong>Günaydın / İyi Günler / İyi Akşamlar</strong> der; <code>{tarih}</code>, <code>{konum}</code>, <code>{derece}</code>, <code>{min}</code>, <code>{max}</code> ve <code>{yagis}</code> canlı verilerle doldurulur:
+                            </div>
+                            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                <span style="font-size:12.5px; font-weight:800; color:#e1bee7;">👤 Hitap İsmi (<code>{isim}</code>):</span>
+                                <input
+                                    id="userTitleInput"
+                                    type="text"
+                                    class="text-input"
+                                    style="flex:1; min-width:180px; font-size:15px; padding:10px 13px;"
+                                    maxlength="80"
+                                    placeholder="Örn: Şevki Abi, Kaptan, Patron..." />
+                            </div>
+                            <div class="chips-wrap">
+                                <span class="chip" onclick="applyUserTitle('Şevki Abi')">Şevki Abi</span>
+                                <span class="chip" onclick="applyUserTitle('Kaptan')">Kaptan</span>
+                                <span class="chip" onclick="applyUserTitle('Şefim')">Şefim</span>
+                                <span class="chip" onclick="applyUserTitle('')">İsimsiz (Sadece Günaydın / İyi Akşamlar)</span>
+                            </div>
+
+                            <div style="font-size:12.5px; font-weight:800; color:#e1bee7; margin-top:4px;">📝 Karşılama Metni Şablonu:</div>
+                            <textarea
+                                id="templateInput"
+                                class="msg-textarea"
+                                rows="3"
+                                maxlength="450"
+                                placeholder="Örn: {hitap} {isim}, Bugün {tarih}, Hava {konum} şu an {derece} derece..."></textarea>
+
+                            <div class="chips-wrap">
+                                <span class="chip" onclick="insertTemplateTag('{hitap}')">+ {hitap}</span>
+                                <span class="chip" onclick="insertTemplateTag('{isim}')">+ {isim}</span>
+                                <span class="chip" onclick="insertTemplateTag('{tarih}')">+ {tarih}</span>
+                                <span class="chip" onclick="insertTemplateTag('{konum}')">+ {konum}</span>
+                                <span class="chip" onclick="insertTemplateTag('{derece}')">+ {derece}</span>
+                                <span class="chip" onclick="insertTemplateTag('{durum}')">+ {durum}</span>
+                                <span class="chip" onclick="insertTemplateTag('{min}')">+ {min}</span>
+                                <span class="chip" onclick="insertTemplateTag('{max}')">+ {max}</span>
+                                <span class="chip" onclick="insertTemplateTag('{yagis}')">+ {yagis}</span>
+                            </div>
+
+                            <div class="mini-tools">
+                                <button type="button" class="tool-btn" onclick="startDictation('template')">🎤 Sesle Yazdır</button>
+                                <button type="button" class="tool-btn" data-keep-kb="1" onclick="openCarKeyboard('templateInput', event)">⌨️ Araç Klavyesi</button>
+                                <button type="button" class="tool-btn" onclick="resetTemplateToDefault()">🔄 Varsayılan Metne Dön</button>
+                            </div>
+
+                            <button type="button" class="btn-main btn-save" onclick="saveTemplateExplicit()">
+                                💾 Karşılama Metnini Kaydet
+                            </button>
+                        </div>
+
+                        <!-- Sabit Özel Cümle Kutusu -->
+                        <div id="customFixedBox" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+                            <div style="font-size:12px; color:#94a3b8; line-height:1.4;">
+                                Aşağıya ne yazarsanız tam olarak o cümleyle başlar (Örn: <em>"Ooo Şevki Abi hoş geldin"</em>):
+                            </div>
+                            <textarea
+                                id="welcomeInput"
+                                class="msg-textarea"
+                                rows="2"
+                                maxlength="380"
+                                placeholder="Örn: Ooo Şevki Abi hoş geldin"></textarea>
+
+                            <div class="mini-tools">
+                                <button type="button" class="tool-btn" onclick="startDictation('custom')">🎤 Sesle Yazdır</button>
+                                <button type="button" class="tool-btn" data-keep-kb="1" onclick="openCarKeyboard('welcomeInput', event)">⌨️ Araç Klavyesi</button>
+                                <button type="button" class="tool-btn" onclick="clearMessageInput()">🗑️ Temizle</button>
+                            </div>
+
+                            <button type="button" class="btn-main btn-save" onclick="saveExplicit()">
+                                💾 Özel Metni Kaydet
+                            </button>
+
+                            <div class="chips-wrap">
+                                <span class="chip" onclick="applySample('Ooo Şevki Abi hoş geldin')">Ooo Şevki Abi hoş geldin</span>
+                                <span class="chip" onclick="applySample('Hoş geldin Şevki Abi, iyi ve dikkatli sürüşler')">Hoş geldin Şevki Abi, iyi ve dikkatli sürüşler</span>
+                                <span class="chip" onclick="applySample('Ooo kaptan hoş geldin')">Ooo kaptan hoş geldin</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- HAVA DURUMU, YAĞIŞ UYARISI VE GÜNÜN ÖZETİ -->
+                    <div id="weatherDetailsCard" class="card">
+                        <div class="section-label">2. Hava Durumu &amp; Günün Özeti Detayları</div>
+
+                        <div class="addon-row" onclick="toggleAddon('currentWeather')">
+                            <div>
+                                <div class="toggle-title">🌡️ Anlık Sıcaklık ve Hava Durumu</div>
+                                <div class="toggle-desc">Örn: "Bugün Alaşehir'de hava 12 derece ve parçalı bulutlu." (Sis, kar veya buzlanma varsa uyarır)</div>
+                            </div>
+                            <span id="sw_currentWeather" class="switch on"><span class="knob"></span></span>
+                        </div>
+
+                        <div class="addon-row" onclick="toggleAddon('rainForecast')">
+                            <div>
+                                <div class="toggle-title">🌧️ İlerleyen Saatlerde Yağış İhtimali Uyarısı</div>
+                                <div class="toggle-desc">Önümüzdeki 12 saat içinde yağmur veya kar bekleniyorsa saatini ve yüzdesini haber verir.</div>
+                            </div>
+                            <span id="sw_rainForecast" class="switch on"><span class="knob"></span></span>
+                        </div>
+
+                        <div class="addon-row" onclick="toggleAddon('dailySummary')">
+                            <div>
+                                <div class="toggle-title">📅 Günün Özeti (Tarih + En Yüksek / En Düşük Sıcaklık)</div>
+                                <div class="toggle-desc">Günün tarihini, beklenen en yüksek/en düşük sıcaklığı ve iyi yolculuklar dileğini ekler.</div>
+                            </div>
+                            <span id="sw_dailySummary" class="switch on"><span class="knob"></span></span>
+                        </div>
+
+                        <!-- Canlı Hava ve Konum Bilgi Şeridi -->
+                        <div class="weather-strip">
+                            <div style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:200px;">
+                                <div id="weatherLocLine" style="font-size:13.5px; font-weight:800; color:#80d8ff;">📍 Konum yükleniyor...</div>
+                                <div id="weatherDetailLine" style="font-size:12px; color:#e2e8f0;">Hava durumu bilgisi alınıyor...</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="tool-btn" onclick="useAutoGpsLocation()">📍 Otomatik GPS</button>
+                                <button type="button" class="tool-btn" onclick="toggleCityPicker()">🏙️ İl / İlçe Seç</button>
+                                <button type="button" class="tool-btn" onclick="refreshWeather()">🔄 Yenile</button>
+                            </div>
+                        </div>
+
+                        <!-- Manuel İl & İlçe Seçme / Arama Kutusu (81 İl + Tüm İlçeler) -->
+                        <div id="cityPickerPanel" class="city-picker-box hidden">
+                            <div class="city-search-row">
+                                <input
+                                    id="cityQueryInput"
+                                    type="text"
+                                    class="text-input"
+                                    style="flex:1; min-width:190px; font-size:14.5px; padding:10px 13px;"
+                                    placeholder="İl veya ilçe ara (Örn: Alaşehir, Manisa, Salihli, Kadıköy)..." />
+                                <button type="button" class="tool-btn" style="padding:10px 12px;" onclick="clearCitySearchInput()" title="Temizle">
+                                    ✕
+                                </button>
+                                <button type="button" class="tool-btn" style="padding:10px 12px;" onclick="startDictation('city')" title="Sesle Söyle">
+                                    🎤
+                                </button>
+                                <button type="button" class="tool-btn" data-keep-kb="1" style="padding:10px 12px;" onclick="openCarKeyboard('cityQueryInput', event)" title="Araç Klavyesi">
+                                    ⌨️
+                                </button>
+                                <button type="button" class="tool-btn" style="padding:10px 15px; background:#00897b; border-color:#4db6ac;" onclick="submitManualCity()">
+                                    🔍 Bul ve Kaydet
+                                </button>
+                            </div>
+
+                            <!-- Yazarken Anlık Eşleşen İl ve İlçeler -->
+                            <div id="cityLiveSuggestionsWrap" class="hidden" style="display:flex; flex-direction:column; gap:6px;">
+                                <div style="font-size:11.5px; font-weight:800; color:#80d8ff;">⚡ Hızlı Eşleşen İl &amp; İlçeler (Seçmek için dokunun):</div>
+                                <div id="cityLiveSuggestions" class="loc-scroll-grid"></div>
+                            </div>
+
+                            <!-- Seçili İlin Tüm İlçeleri Görünümü -->
+                            <div id="districtBrowserBox" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                                <div class="picker-subbar">
+                                    <div id="selectedProvinceTitle" style="font-size:13px; font-weight:800; color:#69f0ae;">📍 İlçeler</div>
+                                    <button type="button" class="tool-btn" style="padding:6px 11px; font-size:11.5px;" onclick="showAllProvincesView()">
+                                        🗺️ Başka İl Seç (81 İl)
+                                    </button>
+                                </div>
+                                <div id="districtGrid" class="loc-scroll-grid"></div>
+                            </div>
+
+                            <!-- 81 İl Seçim Görünümü -->
+                            <div id="provinceBrowserBox" style="display:flex; flex-direction:column; gap:7px;">
+                                <div style="font-size:12px; font-weight:800; color:#cbd5e1;">
+                                    🗺️ Önce İl Seçin (Ardından tüm ilçeleri açılır — Örn: 45 Manisa → Alaşehir):
+                                </div>
+                                <div id="provinceGrid" class="loc-scroll-grid"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ÇALIŞMA ZAMANI AYARLARI -->
+                    <div class="card">
+                        <div class="section-label">3. Ne Zaman Söylesin?</div>
+                        <div class="mode-list">
+                            <div id="mode_car_only" class="mode-option" onclick="selectTriggerMode('car_only')">
+                                <div>
+                                    <div class="mode-name">🚗 Arabaya Bindiğimde (Android Auto / Araç Ekranı) — Önerilen</div>
+                                    <div class="mode-sub">Android Auto bağlandığında veya araç ekranı açıldığında her sürüşte bir kez karşılar.</div>
+                                </div>
+                                <div class="radio-dot"></div>
+                            </div>
+
+                            <div id="mode_bt_or_car" class="mode-option" onclick="selectTriggerMode('bt_or_car')">
+                                <div>
+                                    <div class="mode-name">📘 Araç Bluetooth veya Android Auto Bağlandığında</div>
+                                    <div class="mode-sub">Telefonunuz aracın Bluetooth ses sistemine veya Android Auto'ya bağlandığı anda söyler.</div>
+                                </div>
+                                <div class="radio-dot"></div>
+                            </div>
+
+                            <div id="mode_always" class="mode-option" onclick="selectTriggerMode('always')">
+                                <div>
+                                    <div class="mode-name">📱 + 🚗 Her Açılışta (Telefon ve Araçta)</div>
+                                    <div class="mode-sub">Hem arabaya bağlandığında hem de uygulamayı telefonunuzda açtığınızda söyler.</div>
+                                </div>
+                                <div class="radio-dot"></div>
+                            </div>
+                        </div>
+
+                        <div class="section-label" style="margin-top: 6px;">⏱️ Bağlantı Sonrası Bekleme Süresi</div>
+                        <div class="delay-row">
+                            <div id="delay_0" class="delay-pill" onclick="selectDelay(0)">⚡ Anında (0 sn)</div>
+                            <div id="delay_2" class="delay-pill" onclick="selectDelay(2)">👍 2 Saniye (Önerilen)</div>
+                            <div id="delay_4" class="delay-pill" onclick="selectDelay(4)">⏳ 4 Saniye</div>
+                        </div>
+                    </div>
+                </div>
+
+                <script>
+                    var state = $initialJson;
+                    var trProvinces = $trProvincesJson;
+                    var activeBrowseProvince = null;
+                    var autoSaveTimer = null;
+                    var titleSaveTimer = null;
+                    var indicatorTimer = null;
+                    var dictationTarget = 'custom';
+
+                    function normTr(str) {
+                        if (!str) return '';
+                        var s = String(str).trim();
+                        var map = {
+                            'İ':'i','I':'i','ı':'i','i':'i',
+                            'Ş':'s','ş':'s','Ğ':'g','ğ':'g',
+                            'Ü':'u','ü':'u','Ö':'o','ö':'o',
+                            'Ç':'c','ç':'c','Â':'a','â':'a'
+                        };
+                        var out = '';
+                        for (var i = 0; i < s.length; i++) {
+                            var ch = s.charAt(i);
+                            out += (map[ch] !== undefined) ? map[ch] : ch.toLowerCase();
+                        }
+                        return out.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+                    }
+
+                    function findProvinceObjByName(name) {
+                        var target = normTr(name);
+                        if (!target) return null;
+                        for (var i = 0; i < trProvinces.length; i++) {
+                            if (normTr(trProvinces[i].n) === target) return trProvinces[i];
+                        }
+                        return null;
+                    }
+
+                    function detectCurrentSavedProvince() {
+                        var label = (state && (state.manualCityName || state.locationLabel)) || '';
+                        if (!label) return null;
+                        var parts = label.split(',');
+                        for (var i = parts.length - 1; i >= 0; i--) {
+                            var p = findProvinceObjByName(parts[i]);
+                            if (p) return p;
+                        }
+                        for (var j = 0; j < trProvinces.length; j++) {
+                            if (normTr(label).indexOf(normTr(trProvinces[j].n)) !== -1) {
+                                return trProvinces[j];
+                            }
+                        }
+                        return null;
+                    }
+
+                    function applyNewStateJson(jsonStr) {
+                        if (!jsonStr) return;
+                        try {
+                            var parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+                            if (parsed) {
+                                state = parsed;
+                                syncUiFromState(false);
+                            }
+                        } catch (e) {}
+                    }
+
+                    window.__onNativeWelcomeStateUpdated = function(jsonStr) {
+                        applyNewStateJson(jsonStr);
+                    };
+
+                    function syncUiFromState(updateInputs) {
+                        var sw = document.getElementById('enabledSwitch');
+                        var badge = document.getElementById('statusBadge');
+                        if (state.enabled) {
+                            sw.className = 'switch on';
+                            badge.className = 'badge badge-on';
+                            badge.textContent = '🔊 AKTİF';
+                        } else {
+                            sw.className = 'switch off';
+                            badge.className = 'badge badge-off';
+                            badge.textContent = '🔇 KAPALI';
+                        }
+
+                        var isSmartTime = !!state.smartTimeGreeting;
+                        document.getElementById('tabSmartTime').classList.toggle('active', isSmartTime);
+                        document.getElementById('tabCustomFixed').classList.toggle('active', !isSmartTime);
+                        document.getElementById('smartTimeBox').classList.toggle('hidden', !isSmartTime);
+                        document.getElementById('customFixedBox').classList.toggle('hidden', isSmartTime);
+
+                        if (updateInputs) {
+                            document.getElementById('userTitleInput').value = state.userTitle || '';
+                            var tplEl = document.getElementById('templateInput');
+                            if (tplEl) {
+                                tplEl.value = state.greetingTemplate || state.defaultGreetingTemplate || '';
+                            }
+                            document.getElementById('welcomeInput').value = state.message || '';
+                        }
+
+                        var wMasterSw = document.getElementById('weatherMasterSwitch');
+                        if (wMasterSw) {
+                            wMasterSw.className = state.weatherMasterEnabled ? 'switch on' : 'switch off';
+                        }
+                        var wCard = document.getElementById('weatherDetailsCard');
+                        if (wCard) {
+                            wCard.classList.toggle('hidden', !state.weatherMasterEnabled);
+                        }
+
+                        document.getElementById('sw_currentWeather').className = state.currentWeather ? 'switch on' : 'switch off';
+                        document.getElementById('sw_rainForecast').className = state.rainForecast ? 'switch on' : 'switch off';
+                        document.getElementById('sw_dailySummary').className = state.dailySummary ? 'switch on' : 'switch off';
+
+                        var previewBox = document.getElementById('livePreviewBox');
+                        if (previewBox) {
+                            previewBox.textContent = '"' + (state.livePreview || state.message || '') + '"';
+                        }
+
+                        var locLine = document.getElementById('weatherLocLine');
+                        var detLine = document.getElementById('weatherDetailLine');
+                        var activeLocLabel = state.locationLabel || state.manualCityName || 'Konum';
+                        var modeTag = state.locationMode === 'manual' ? 'Sabit İl / İlçe' : (state.hasLocationPermission ? 'Otomatik GPS' : 'GPS İzni Bekleniyor');
+                        locLine.textContent = '📍 Seçili İl / İlçe: ' + activeLocLabel + ' (' + modeTag + ')';
+
+                        var topLocBar = document.getElementById('topSelectedLocationBar');
+                        var topLocText = document.getElementById('topSelectedCityText');
+                        var topLocSub = document.getElementById('topSelectedCitySub');
+                        if (topLocBar) {
+                            topLocBar.classList.toggle('hidden', !state.weatherMasterEnabled);
+                        }
+                        if (topLocText) {
+                            topLocText.textContent = '📍 Seçili İl / İlçe: ' + activeLocLabel;
+                        }
+                        if (topLocSub) {
+                            topLocSub.textContent = modeTag + (state.weatherHasData && state.weatherTemp ? (' • Şu an ' + state.weatherTemp + ' (' + state.weatherDesc + ')') : ' • Değiştirmek için dokunun');
+                        }
+
+                        if (state.weatherHasData) {
+                            var detail = '🌡️ Şu an ' + state.weatherTemp + ' • ' + state.weatherDesc;
+                            if (state.weatherMaxMin) {
+                                detail += ' • ' + state.weatherMaxMin;
+                            }
+                            if (state.weatherRainNote) {
+                                detail += ' | ☔ ' + state.weatherRainNote;
+                            }
+                            detLine.textContent = detail;
+                        } else {
+                            detLine.textContent = 'Hava durumu henüz çekilmedi — internet açıkken "🔄 Yenile" veya "🏙️ Şehir Seç" butonuna dokunun.';
+                        }
+
+                        var modes = ['car_only', 'bt_or_car', 'always'];
+                        for (var i = 0; i < modes.length; i++) {
+                            var el = document.getElementById('mode_' + modes[i]);
+                            if (el) el.classList.toggle('active', state.triggerMode === modes[i]);
+                        }
+
+                        var delays = [0, 2, 4];
+                        for (var j = 0; j < delays.length; j++) {
+                            var delEl = document.getElementById('delay_' + delays[j]);
+                            if (delEl) delEl.classList.toggle('active', state.delaySec === delays[j]);
+                        }
+                    }
+
+                    function flashSavedIndicator(text) {
+                        var ind = document.getElementById('saveIndicator');
+                        if (!ind) return;
+                        ind.textContent = text || '✅ Kaydedildi';
+                        ind.classList.add('visible');
+                        if (indicatorTimer) clearTimeout(indicatorTimer);
+                        indicatorTimer = setTimeout(function() {
+                            ind.classList.remove('visible');
+                        }, 2200);
+                    }
+
+                    function toggleWelcomeEnabled() {
+                        var next = !state.enabled;
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setEnabled(next));
+                        }
+                    }
+
+                    function toggleWeatherMaster() {
+                        var next = !state.weatherMasterEnabled;
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setWeatherMasterEnabled(next));
+                        }
+                        flashSavedIndicator(next ? '🌤️ Hava durumu mesajı açıldı' : '🔇 Hava durumu mesajı kapatıldı');
+                    }
+
+                    function selectGreetingStyle(useSmartTime) {
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setSmartTimeGreeting(useSmartTime));
+                        }
+                        flashSavedIndicator(useSmartTime ? '🕒 Saate göre hitap aktif' : '✍️ Özel cümle modu aktif');
+                    }
+
+                    function applyUserTitle(titleVal) {
+                        var inp = document.getElementById('userTitleInput');
+                        inp.value = titleVal;
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveUserTitle(titleVal, false));
+                        }
+                        flashSavedIndicator('✅ Hitap güncellendi');
+                    }
+
+                    function toggleAddon(key) {
+                        var next = !state[key];
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setSmartAddon(key, next));
+                        }
+                        flashSavedIndicator('✅ Özet ayarı güncellendi');
+                    }
+
+                    function saveTemplateExplicit() {
+                        var tplInput = document.getElementById('templateInput');
+                        var titleInput = document.getElementById('userTitleInput');
+                        var tplVal = tplInput ? (tplInput.value || '').trim() : '';
+                        var titleVal = titleInput ? (titleInput.value || '').trim() : '';
+                        if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.saveGreetingTemplate === 'function') {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveGreetingTemplate(tplVal, titleVal, true));
+                        }
+                        if (tplVal.length > 0) {
+                            flashSavedIndicator('✅ Karşılama metni kaydedildi');
+                        }
+                    }
+
+                    function resetTemplateToDefault() {
+                        if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.resetGreetingTemplate === 'function') {
+                            var freshJson = window.SenseysWelcomeBridge.resetGreetingTemplate();
+                            try {
+                                state = JSON.parse(freshJson);
+                                syncUiFromState(true);
+                            } catch (e) {}
+                            flashSavedIndicator('🔄 Varsayılan metne dönüldü');
+                        }
+                    }
+
+                    function insertTemplateTag(tag) {
+                        var tplInput = document.getElementById('templateInput');
+                        if (!tplInput) return;
+                        var start = tplInput.selectionStart || tplInput.value.length;
+                        var end = tplInput.selectionEnd || tplInput.value.length;
+                        var cur = tplInput.value || '';
+                        var prefix = (start > 0 && cur.charAt(start - 1) !== ' ') ? ' ' : '';
+                        tplInput.value = cur.substring(0, start) + prefix + tag + cur.substring(end);
+                        try {
+                            tplInput.focus();
+                            var pos = start + prefix.length + tag.length;
+                            tplInput.setSelectionRange(pos, pos);
+                        } catch (e) {}
+                        window.__senseysLastInput = tplInput;
+                        var titleVal = (document.getElementById('userTitleInput').value || '').trim();
+                        if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.saveGreetingTemplate === 'function') {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveGreetingTemplate(tplInput.value, titleVal, false));
+                            flashSavedIndicator('✅ Değişken eklendi');
+                        }
+                    }
+
+                    function saveExplicit() {
+                        var input = document.getElementById('welcomeInput');
+                        var val = (input.value || '').trim();
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveMessage(val, true));
+                        }
+                        if (val.length > 0) {
+                            flashSavedIndicator('✅ Özel metin kaydedildi');
+                        }
+                    }
+
+                    function listenSmartPreview() {
+                        var tplEl = document.getElementById('templateInput');
+                        var tplVal = tplEl ? (tplEl.value || '').trim() : '';
+                        var customVal = (document.getElementById('welcomeInput').value || '').trim();
+                        var titleVal = (document.getElementById('userTitleInput').value || '').trim();
+                        flashSavedIndicator('🔊 Hava durumu ve karşılama okunuyor...');
+                        if (window.SenseysWelcomeBridge) {
+                            if (typeof window.SenseysWelcomeBridge.testSpeakFull === 'function') {
+                                window.SenseysWelcomeBridge.testSpeakFull(tplVal, customVal, titleVal);
+                            } else {
+                                window.SenseysWelcomeBridge.testSpeak(customVal, titleVal);
+                            }
+                        }
+                    }
+
+                    function stopSpeakingNow() {
+                        if (window.SenseysWelcomeBridge) {
+                            window.SenseysWelcomeBridge.stopSpeak();
+                        }
+                    }
+
+                    function applySample(sampleText) {
+                        var input = document.getElementById('welcomeInput');
+                        input.value = sampleText;
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveMessage(sampleText, false));
+                        }
+                        flashSavedIndicator('✅ Örnek metin seçildi');
+                    }
+
+                    function clearMessageInput() {
+                        var input = document.getElementById('welcomeInput');
+                        input.value = '';
+                        try { input.focus(); } catch (e) {}
+                        window.__senseysLastInput = input;
+                    }
+
+                    function startDictation(targetMode) {
+                        dictationTarget = targetMode || 'custom';
+                        var targetId = dictationTarget === 'city'
+                            ? 'cityQueryInput'
+                            : (dictationTarget === 'template' ? 'templateInput' : 'welcomeInput');
+                        var input = document.getElementById(targetId);
+                        if (input) {
+                            try { input.focus(); } catch (e) {}
+                            window.__senseysLastInput = input;
+                        }
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.startVoiceSearch === 'function') {
+                            window.SenseysMediaBridge.startVoiceSearch('welcome');
+                        }
+                    }
+
+                    function openCarKeyboard(inputId, ev) {
+                        if (ev && typeof ev.stopPropagation === 'function') {
+                            ev.stopPropagation();
+                        }
+                        var input = document.getElementById(inputId || 'welcomeInput');
+                        if (input) {
+                            try { input.focus(); } catch (e) {}
+                            window.__senseysLastInput = input;
+                        }
+                        if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.openInAppKeyboard === 'function') {
+                            window.SenseysWelcomeBridge.openInAppKeyboard();
+                        }
+                    }
+
+                    window.__onWelcomeVoiceResult = function(spoken) {
+                        if (dictationTarget === 'city') {
+                            var cInput = document.getElementById('cityQueryInput');
+                            if (cInput) {
+                                cInput.value = spoken || '';
+                                updateCityLiveSuggestions();
+                            }
+                            submitManualCity();
+                            dictationTarget = 'custom';
+                            return;
+                        }
+                        if (dictationTarget === 'template') {
+                            var tInput = document.getElementById('templateInput');
+                            if (tInput) {
+                                tInput.value = spoken || '';
+                                saveTemplateExplicit();
+                            }
+                            dictationTarget = 'custom';
+                            return;
+                        }
+                        var input = document.getElementById('welcomeInput');
+                        if (!input) return;
+                        input.value = spoken;
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.saveMessage(spoken, true));
+                        }
+                        flashSavedIndicator('🎤 Sesli metin kaydedildi');
+                    };
+
+                    function useAutoGpsLocation() {
+                        document.getElementById('cityPickerPanel').classList.add('hidden');
+                        flashSavedIndicator('📍 GPS konumu alınıyor...');
+                        if (window.SenseysWelcomeBridge) {
+                            window.SenseysWelcomeBridge.selectAutoLocation();
+                        }
+                    }
+
+                    function renderProvinceGrid() {
+                        var grid = document.getElementById('provinceGrid');
+                        if (!grid) return;
+                        grid.innerHTML = '';
+                        var savedProv = detectCurrentSavedProvince();
+                        for (var i = 0; i < trProvinces.length; i++) {
+                            (function(prov) {
+                                var span = document.createElement('span');
+                                span.className = 'loc-pill prov-pill' + (savedProv && savedProv.p === prov.p ? ' active-loc' : '');
+                                span.textContent = prov.p + ' ' + prov.n;
+                                span.onclick = function() {
+                                    openProvinceDistricts(prov);
+                                };
+                                grid.appendChild(span);
+                            })(trProvinces[i]);
+                        }
+                    }
+
+                    function openProvinceDistricts(prov) {
+                        if (!prov) return;
+                        activeBrowseProvince = prov;
+                        document.getElementById('provinceBrowserBox').classList.add('hidden');
+                        var dBox = document.getElementById('districtBrowserBox');
+                        dBox.classList.remove('hidden');
+                        document.getElementById('selectedProvinceTitle').textContent =
+                            '📍 ' + prov.p + ' ' + prov.n + ' — İlçe Seçin (' + prov.d.length + ' ilçe):';
+
+                        var grid = document.getElementById('districtGrid');
+                        grid.innerHTML = '';
+
+                        var rawSavedLabel = (state && (state.manualCityName || state.locationLabel)) || '';
+                        var savedParts = rawSavedLabel.split(',');
+                        var savedPrimaryNorm = normTr(savedParts[0] || '');
+                        var isProvCenterActive = (savedPrimaryNorm === normTr(prov.n));
+
+                        var centerBtn = document.createElement('span');
+                        centerBtn.className = 'loc-pill prov-pill' + (isProvCenterActive ? ' active-loc' : '');
+                        centerBtn.textContent = (isProvCenterActive ? '✅ ' : '🏙️ ') + prov.n + ' (İl Merkezi)';
+                        centerBtn.onclick = function() {
+                            selectCityWithProvince(prov.n, prov.n);
+                        };
+                        grid.appendChild(centerBtn);
+
+                        for (var i = 0; i < prov.d.length; i++) {
+                            (function(distName) {
+                                var isDistActive = (savedPrimaryNorm === normTr(distName) && normTr(distName) !== 'merkez');
+                                var pill = document.createElement('span');
+                                pill.className = 'loc-pill dist-pill' + (isDistActive ? ' active-loc' : '');
+                                pill.textContent = (isDistActive ? '✅ ' : '🏘️ ') + distName;
+                                pill.onclick = function() {
+                                    var actualQuery = (normTr(distName) === 'merkez') ? prov.n : distName;
+                                    selectCityWithProvince(actualQuery, prov.n);
+                                };
+                                grid.appendChild(pill);
+                            })(prov.d[i]);
+                        }
+                    }
+
+                    function showAllProvincesView() {
+                        activeBrowseProvince = null;
+                        document.getElementById('districtBrowserBox').classList.add('hidden');
+                        document.getElementById('provinceBrowserBox').classList.remove('hidden');
+                        renderProvinceGrid();
+                    }
+
+                    function clearCitySearchInput() {
+                        var inp = document.getElementById('cityQueryInput');
+                        if (!inp) return;
+                        inp.value = '';
+                        updateCityLiveSuggestions();
+                        try { inp.focus(); } catch (e) {}
+                        window.__senseysLastInput = inp;
+                    }
+
+                    function updateCityLiveSuggestions() {
+                        var inp = document.getElementById('cityQueryInput');
+                        var wrap = document.getElementById('cityLiveSuggestionsWrap');
+                        var box = document.getElementById('cityLiveSuggestions');
+                        if (!inp || !wrap || !box) return;
+
+                        var q = normTr(inp.value || '');
+                        if (!q) {
+                            wrap.classList.add('hidden');
+                            box.innerHTML = '';
+                            return;
+                        }
+
+                        var tokens = q.split(' ').filter(function(t) { return t.length > 0; });
+                        var matches = [];
+
+                        for (var i = 0; i < trProvinces.length; i++) {
+                            var prov = trProvinces[i];
+                            var pNorm = normTr(prov.n);
+
+                            // İl eşleşmesi
+                            if (pNorm.indexOf(q) === 0 || (tokens.length === 1 && pNorm.indexOf(tokens[0]) !== -1) || prov.p === q) {
+                                matches.push({
+                                    type: 'prov',
+                                    prov: prov,
+                                    dist: null,
+                                    score: (pNorm === q || prov.p === q) ? 1000 : (pNorm.indexOf(q) === 0 ? 800 : 500)
+                                });
+                            }
+
+                            // İlçe eşleşmeleri ("alaşehir", "alasehir", "manisa alaşehir", "alaşehir manisa" vb.)
+                            for (var j = 0; j < prov.d.length; j++) {
+                                var dName = prov.d[j];
+                                var dNorm = normTr(dName);
+                                var combo1 = pNorm + ' ' + dNorm;
+                                var combo2 = dNorm + ' ' + pNorm;
+
+                                var matched = false;
+                                var sc = 0;
+                                if (dNorm === q || combo1 === q || combo2 === q) {
+                                    matched = true;
+                                    sc = 980;
+                                } else if (dNorm.indexOf(q) === 0 || combo1.indexOf(q) === 0 || combo2.indexOf(q) === 0) {
+                                    matched = true;
+                                    sc = 760;
+                                } else if (tokens.length >= 2) {
+                                    var allFound = true;
+                                    for (var k = 0; k < tokens.length; k++) {
+                                        if (combo1.indexOf(tokens[k]) === -1) {
+                                            allFound = false;
+                                            break;
+                                        }
+                                    }
+                                    if (allFound) {
+                                        matched = true;
+                                        sc = 720;
+                                    }
+                                } else if (q.length >= 2 && dNorm.indexOf(q) !== -1) {
+                                    matched = true;
+                                    sc = 450;
+                                }
+
+                                if (matched) {
+                                    matches.push({
+                                        type: 'dist',
+                                        prov: prov,
+                                        dist: dName,
+                                        score: sc
+                                    });
+                                }
+                            }
+                        }
+
+                        matches.sort(function(a, b) { return b.score - a.score; });
+                        var topMatches = matches.slice(0, 24);
+                        box.innerHTML = '';
+
+                        if (topMatches.length === 0) {
+                            wrap.classList.add('hidden');
+                            return;
+                        }
+
+                        wrap.classList.remove('hidden');
+                        for (var m = 0; m < topMatches.length; m++) {
+                            (function(item) {
+                                var el = document.createElement('span');
+                                if (item.type === 'prov') {
+                                    el.className = 'loc-pill prov-pill';
+                                    el.textContent = '🏙️ ' + item.prov.n + ' (İlçeleri Gör / Merkez)';
+                                    el.onclick = function() {
+                                        document.getElementById('cityQueryInput').value = '';
+                                        updateCityLiveSuggestions();
+                                        openProvinceDistricts(item.prov);
+                                    };
+                                } else {
+                                    el.className = 'loc-pill dist-pill';
+                                    var disp = (normTr(item.dist) === 'merkez')
+                                        ? (item.prov.n + ' (İl Merkezi)')
+                                        : (item.dist + ', ' + item.prov.n);
+                                    el.textContent = '📍 ' + disp;
+                                    el.onclick = function() {
+                                        var qPlace = (normTr(item.dist) === 'merkez') ? item.prov.n : item.dist;
+                                        selectCityWithProvince(qPlace, item.prov.n);
+                                    };
+                                }
+                                box.appendChild(el);
+                            })(topMatches[m]);
+                        }
+                    }
+
+                    function selectCityWithProvince(placeName, provinceName) {
+                        var disp = (provinceName && normTr(placeName) !== normTr(provinceName))
+                            ? (placeName + ', ' + provinceName)
+                            : placeName;
+                        flashSavedIndicator('🔍 "' + disp + '" ayarlanıyor...');
+                        if (window.SenseysWelcomeBridge) {
+                            if (typeof window.SenseysWelcomeBridge.searchAndSetCityWithProvince === 'function') {
+                                window.SenseysWelcomeBridge.searchAndSetCityWithProvince(placeName, provinceName || '');
+                            } else {
+                                window.SenseysWelcomeBridge.searchAndSetCity(disp);
+                            }
+                        }
+                        document.getElementById('cityQueryInput').value = '';
+                        updateCityLiveSuggestions();
+                        document.getElementById('cityPickerPanel').classList.add('hidden');
+                    }
+
+                    window.jumpToCityPicker = function() {
+                        if (!state.weatherMasterEnabled) {
+                            toggleWeatherMaster();
+                        }
+                        var panel = document.getElementById('cityPickerPanel');
+                        if (panel && panel.classList.contains('hidden')) {
+                            toggleCityPicker();
+                        }
+                        if (panel && typeof panel.scrollIntoView === 'function') {
+                            try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { panel.scrollIntoView(); }
+                        }
+                    };
+
+                    function toggleCityPicker() {
+                        var panel = document.getElementById('cityPickerPanel');
+                        panel.classList.toggle('hidden');
+                        if (!panel.classList.contains('hidden')) {
+                            var inp = document.getElementById('cityQueryInput');
+                            inp.value = '';
+                            updateCityLiveSuggestions();
+                            var currentProv = detectCurrentSavedProvince();
+                            if (currentProv) {
+                                openProvinceDistricts(currentProv);
+                            } else {
+                                showAllProvincesView();
+                            }
+                        }
+                    }
+
+                    function submitManualCity() {
+                        var q = (document.getElementById('cityQueryInput').value || '').trim();
+                        if (!q) return;
+                        var provHint = activeBrowseProvince ? activeBrowseProvince.n : '';
+                        // Eğer yazılan metin doğrudan başka bir ili veya başka ilin tekil ilçesini içeriyorsa il ipucunu zorlama
+                        var qNorm = normTr(q);
+                        if (provHint) {
+                            var foundInActive = false;
+                            if (normTr(provHint) === qNorm || qNorm === 'merkez') {
+                                foundInActive = true;
+                            } else {
+                                for (var i = 0; i < activeBrowseProvince.d.length; i++) {
+                                    if (normTr(activeBrowseProvince.d[i]) === qNorm) {
+                                        foundInActive = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!foundInActive) {
+                                provHint = '';
+                            }
+                        }
+                        flashSavedIndicator('🔍 "' + q + '" aranıyor...');
+                        if (window.SenseysWelcomeBridge) {
+                            if (provHint && typeof window.SenseysWelcomeBridge.searchAndSetCityWithProvince === 'function') {
+                                window.SenseysWelcomeBridge.searchAndSetCityWithProvince(q, provHint);
+                            } else {
+                                window.SenseysWelcomeBridge.searchAndSetCity(q);
+                            }
+                        }
+                        document.getElementById('cityQueryInput').value = '';
+                        updateCityLiveSuggestions();
+                        document.getElementById('cityPickerPanel').classList.add('hidden');
+                    }
+
+                    function quickSelectCity(cityName) {
+                        selectCityWithProvince(cityName, '');
+                    }
+
+                    function refreshWeather() {
+                        flashSavedIndicator('🔄 Hava durumu güncelleniyor...');
+                        if (window.SenseysWelcomeBridge) {
+                            window.SenseysWelcomeBridge.refreshWeatherNow();
+                        }
+                    }
+
+                    function selectTriggerMode(mode) {
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setTriggerMode(mode));
+                        }
+                        flashSavedIndicator('✅ Çalışma modu güncellendi');
+                    }
+
+                    function selectDelay(sec) {
+                        if (window.SenseysWelcomeBridge) {
+                            applyNewStateJson(window.SenseysWelcomeBridge.setDelaySeconds(sec));
+                        }
+                        flashSavedIndicator('✅ Süre güncellendi');
+                    }
+
+                    (function initPage() {
+                        try {
+                            if (window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.getSettingsJson === 'function') {
+                                var fresh = JSON.parse(window.SenseysWelcomeBridge.getSettingsJson());
+                                if (fresh) state = fresh;
+                            }
+                        } catch (e) {}
+
+                        var msgInput = document.getElementById('welcomeInput');
+                        var tplInput = document.getElementById('templateInput');
+                        var titleInput = document.getElementById('userTitleInput');
+                        var cityInput = document.getElementById('cityQueryInput');
+                        var tplSaveTimer = null;
+
+                        [msgInput, tplInput, titleInput, cityInput].forEach(function(el) {
+                            if (!el) return;
+                            el.addEventListener('focus', function() {
+                                window.__senseysLastInput = el;
+                            });
+                        });
+
+                        if (tplInput) {
+                            tplInput.addEventListener('input', function() {
+                                if (tplSaveTimer) clearTimeout(tplSaveTimer);
+                                tplSaveTimer = setTimeout(function() {
+                                    var curTpl = (tplInput.value || '').trim();
+                                    var curTitle = (titleInput.value || '').trim();
+                                    if (curTpl.length > 0 && window.SenseysWelcomeBridge && typeof window.SenseysWelcomeBridge.saveGreetingTemplate === 'function') {
+                                        applyNewStateJson(window.SenseysWelcomeBridge.saveGreetingTemplate(curTpl, curTitle, false));
+                                        flashSavedIndicator('✅ Şablon otomatik kaydedildi');
+                                    }
+                                }, 400);
+                            });
+                        }
+
+                        if (cityInput) {
+                            cityInput.addEventListener('input', function() {
+                                updateCityLiveSuggestions();
+                            });
+                            cityInput.addEventListener('keydown', function(ev) {
+                                if (ev.key === 'Enter' || ev.keyCode === 13) {
+                                    ev.preventDefault();
+                                    submitManualCity();
+                                }
+                            });
+                        }
+
+                        renderProvinceGrid();
+
+                        msgInput.addEventListener('input', function() {
+                            if (autoSaveTimer) clearTimeout(autoSaveTimer);
+                            autoSaveTimer = setTimeout(function() {
+                                var currentVal = (msgInput.value || '').trim();
+                                if (currentVal.length > 0 && window.SenseysWelcomeBridge) {
+                                    applyNewStateJson(window.SenseysWelcomeBridge.saveMessage(currentVal, false));
+                                    flashSavedIndicator('✅ Otomatik kaydedildi');
+                                }
+                            }, 350);
+                        });
+
+                        titleInput.addEventListener('input', function() {
+                            if (titleSaveTimer) clearTimeout(titleSaveTimer);
+                            titleSaveTimer = setTimeout(function() {
+                                var val = (titleInput.value || '').trim();
+                                if (window.SenseysWelcomeBridge) {
+                                    applyNewStateJson(window.SenseysWelcomeBridge.saveUserTitle(val, false));
+                                    flashSavedIndicator('✅ Hitap kaydedildi');
+                                }
+                            }, 350);
+                        });
+
+                        syncUiFromState(true);
+                    })();
+                </script>
             </body>
             </html>
         """.trimIndent()
@@ -4214,6 +9166,10 @@ class BrowserController(
                         user-select: none;
                         -webkit-user-select: none;
                         -webkit-tap-highlight-color: transparent;
+                    }
+                    input, textarea {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
                     }
                     html, body {
                         width: 100%;
@@ -4716,7 +9672,7 @@ class BrowserController(
                         <div class="player-content">
                             <div class="panel-top">
                                 <button class="icon-btn" onclick="location.href='senseys://home'" title="Ana Ekran">🏠</button>
-                                <button class="icon-btn" onclick="location.href='senseys://menu'" title="Menü">☰</button>
+                                <button class="icon-btn" onclick="location.href='senseys://settings'" title="Tüm Ayarlar ve Kontrol Merkezi">⚙️</button>
                                 <div class="panel-title">📻 Online Radyo</div>
                             </div>
                             <div class="art-wrap">
@@ -6068,6 +11024,2245 @@ class BrowserController(
         """.trimIndent()
     }
 
+    private fun buildPhoneAppsHubHtml(): String {
+        val ctx = rootView.context
+        val isCarActivity = ctx is CarBrowserActivity
+        val diag = AndroidAutoManager.inspectStatus(ctx)
+        val a11yOn = PhoneControlAccessibilityService.isRunning()
+        val shizukuOn = diag.isShizukuRunning && diag.isShizukuPermissionGranted
+        val touchReady = a11yOn || shizukuOn
+        val pocketDim = PhoneAppsManager.isPocketDimEnabled(ctx)
+
+        return """
+            <!DOCTYPE html>
+            <html lang="tr">
+            <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+                <title>Telefon Uygulamaları</title>
+                <style>
+                    * {
+                        box-sizing: border-box;
+                        margin: 0;
+                        padding: 0;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        -webkit-tap-highlight-color: transparent;
+                    }
+                    input {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
+                    }
+                    html, body {
+                        width: 100%;
+                        min-height: 100%;
+                        background: radial-gradient(circle at top, #172554 0%, #0b0f19 78%);
+                        color: #f8fafc;
+                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    }
+                    body {
+                        padding: 14px 14px 36px 14px;
+                        display: flex;
+                        justify-content: center;
+                    }
+                    .wrap {
+                        width: 100%;
+                        max-width: 1040px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 12px;
+                    }
+                    .header-bar {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 10px;
+                        flex-wrap: wrap;
+                        background: rgba(30, 41, 59, 0.72);
+                        border: 1px solid rgba(148, 163, 184, 0.22);
+                        border-radius: 18px;
+                        padding: 12px 15px;
+                    }
+                    .h-title {
+                        font-size: 18px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    .h-sub {
+                        font-size: 12px;
+                        color: #94a3b8;
+                        margin-top: 2px;
+                    }
+                    .h-actions {
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        flex-wrap: wrap;
+                    }
+                    .pill-btn {
+                        padding: 9px 13px;
+                        border-radius: 12px;
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #ffffff;
+                        font-size: 12.5px;
+                        font-weight: 800;
+                        text-decoration: none;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                    }
+                    .pill-btn:active {
+                        transform: scale(0.97);
+                    }
+                    .pill-mirror {
+                        background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+                        border-color: rgba(147, 197, 253, 0.55);
+                    }
+                    .controls-strip {
+                        display: grid;
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                        gap: 10px;
+                    }
+                    .ctrl-card {
+                        background: rgba(15, 23, 42, 0.85);
+                        border: 1px solid rgba(255, 255, 255, 0.11);
+                        border-radius: 16px;
+                        padding: 12px 14px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 10px;
+                    }
+                    .ctrl-title {
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        color: #f1f5f9;
+                    }
+                    .ctrl-desc {
+                        font-size: 11.5px;
+                        color: #94a3b8;
+                        margin-top: 2px;
+                        line-height: 1.35;
+                    }
+                    .switch {
+                        width: 50px;
+                        height: 28px;
+                        border-radius: 999px;
+                        padding: 3px;
+                        display: inline-flex;
+                        align-items: center;
+                        flex-shrink: 0;
+                        cursor: pointer;
+                    }
+                    .switch.on {
+                        background: #00c853;
+                        justify-content: flex-end;
+                    }
+                    .switch.off {
+                        background: #475569;
+                        justify-content: flex-start;
+                    }
+                    .knob {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 50%;
+                        background: #ffffff;
+                    }
+                    .search-bar {
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        background: rgba(15, 23, 42, 0.9);
+                        border: 1px solid rgba(96, 165, 250, 0.35);
+                        border-radius: 15px;
+                        padding: 8px 10px;
+                    }
+                    .search-inp {
+                        flex: 1;
+                        min-width: 120px;
+                        background: transparent;
+                        border: none;
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 700;
+                        outline: none;
+                        padding: 6px;
+                    }
+                    .sec-heading {
+                        font-size: 13px;
+                        font-weight: 800;
+                        color: #93c5fd;
+                        padding: 2px 4px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                    }
+                    .apps-grid {
+                        display: grid;
+                        grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+                        gap: 10px;
+                    }
+                    .app-tile {
+                        position: relative;
+                        background: rgba(30, 41, 59, 0.68);
+                        border: 1px solid rgba(255, 255, 255, 0.09);
+                        border-radius: 16px;
+                        padding: 13px 8px 11px 8px;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        gap: 8px;
+                        cursor: pointer;
+                        text-align: center;
+                        transition: transform 0.12s ease, background 0.12s ease;
+                    }
+                    .app-tile:active {
+                        transform: scale(0.95);
+                        background: rgba(59, 130, 246, 0.25);
+                    }
+                    .app-tile.pinned {
+                        border-color: rgba(250, 204, 21, 0.45);
+                        background: linear-gradient(180deg, rgba(30, 58, 138, 0.55) 0%, rgba(15, 23, 42, 0.85) 100%);
+                    }
+                    .app-icon {
+                        width: 50px;
+                        height: 50px;
+                        border-radius: 13px;
+                        object-fit: contain;
+                        background: rgba(255, 255, 255, 0.06);
+                    }
+                    .app-icon-fallback {
+                        width: 50px;
+                        height: 50px;
+                        border-radius: 13px;
+                        background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 22px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    .app-name {
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        color: #f1f5f9;
+                        line-height: 1.25;
+                        max-width: 100%;
+                        display: -webkit-box;
+                        -webkit-line-clamp: 2;
+                        -webkit-box-orient: vertical;
+                        overflow: hidden;
+                    }
+                    .pin-star {
+                        position: absolute;
+                        top: 6px;
+                        right: 6px;
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 50%;
+                        background: rgba(15, 23, 42, 0.65);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 12px;
+                        color: #94a3b8;
+                    }
+                    .app-tile.pinned .pin-star {
+                        color: #facc15;
+                    }
+                    .loading-box {
+                        padding: 28px;
+                        text-align: center;
+                        color: #cbd5e1;
+                        font-size: 14px;
+                        font-weight: 700;
+                        background: rgba(15, 23, 42, 0.6);
+                        border-radius: 16px;
+                    }
+                    .hidden {
+                        display: none !important;
+                    }
+                    @media (max-width: 680px) {
+                        .controls-strip {
+                            grid-template-columns: 1fr;
+                        }
+                        .apps-grid {
+                            grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+                        }
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="wrap">
+                    <div class="header-bar">
+                        <div>
+                            <div class="h-title">📱 Telefondaki Uygulamalarım</div>
+                            <div class="h-sub">Uygulamaya dokunduğunuzda browser ekranında açılır • Otomatik uyanık tutma aktif</div>
+                        </div>
+                        <div class="h-actions">
+                            <button type="button" class="pill-btn pill-mirror" onclick="openDirectPhoneMirror()">
+                                📲 Telefon Ana Ekranını Yansıt
+                            </button>
+                            <a class="pill-btn" href="senseys://home">🏠 Ana Ekran</a>
+                        </div>
+                    </div>
+
+                    <div class="controls-strip">
+                        <!-- Dokunmatik Kontrol Durumu -->
+                        <div class="ctrl-card">
+                            <div>
+                                <div id="touchStatusTitle" class="ctrl-title">
+                                    ${if (touchReady) "✅ Araçtan Dokunmatik Kontrol Hazır" else "⚠️ Dokunmatik Kontrol İzni Gerekli"}
+                                </div>
+                                <div id="touchStatusDesc" class="ctrl-desc">
+                                    ${escapeHtmlText(PhoneAppsManager.getTouchControlMethodLabel(ctx))}
+                                </div>
+                            </div>
+                            ${if (!a11yOn) """
+                            <button type="button" class="pill-btn" style="background:rgba(59,130,246,0.25); border-color:rgba(96,165,250,0.5); white-space:nowrap;" onclick="enableTouchAccessibility()">
+                                👆 İzin Aç
+                            </button>
+                            """ else """
+                            <span style="font-size:12px; font-weight:800; color:#69f0ae; white-space:nowrap;">AKTİF</span>
+                            """}
+                        </div>
+
+                        <!-- Cep / Ekran Karartma Modu -->
+                        <div class="ctrl-card" style="cursor:pointer;" onclick="togglePocketDim()">
+                            <div>
+                                <div class="ctrl-title">🌑 Telefon Ekranını Karart (Cep Modu)</div>
+                                <div class="ctrl-desc">Yansıtma sırasında telefon uyanık kalır, ışığı en düşüğe iner (ısınmaz &amp; göz almaz).</div>
+                            </div>
+                            <span id="pocketDimSwitch" class="switch ${if (pocketDim) "on" else "off"}"><span class="knob"></span></span>
+                        </div>
+                    </div>
+
+                    <!-- Uygulama Arama Çubuğu -->
+                    <div class="search-bar">
+                        <span>🔍</span>
+                        <input id="appSearchInput" type="text" class="search-inp" placeholder="Uygulama ara (Örn: WhatsApp, Haritalar, Yandex, Spotify, E-Devlet)..." />
+                        <button type="button" class="pill-btn" style="padding:7px 10px;" onclick="clearAppSearch()">✕</button>
+                        <button type="button" class="pill-btn" style="padding:7px 10px;" onclick="startAppVoiceSearch()">🎤</button>
+                        <button type="button" class="pill-btn" data-keep-kb="1" style="padding:7px 10px;" onclick="openAppsCarKeyboard(event)">⌨️</button>
+                    </div>
+
+                    <!-- Son Açılanlar / Sabitlenenler -->
+                    <div id="recentsSection" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+                        <div class="sec-heading">
+                            <span>⚡ Hızlı Erişim (Sabitlenen &amp; Son Açılanlar)</span>
+                            <span style="font-size:11px; color:#94a3b8;">Sabitlemek için ★ simgesine dokunun</span>
+                        </div>
+                        <div id="recentsGrid" class="apps-grid"></div>
+                    </div>
+
+                    <!-- Tüm Yüklü Uygulamalar -->
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <div class="sec-heading">
+                            <span id="allAppsTitle">📲 Yüklü Uygulamalar Yükleniyor...</span>
+                        </div>
+                        <div id="loadingIndicator" class="loading-box">⏳ Telefondaki uygulamalar listeleniyor...</div>
+                        <div id="allAppsGrid" class="apps-grid"></div>
+                    </div>
+                </div>
+
+                <script>
+                    var allApps = [];
+                    var pocketDimOn = $pocketDim;
+                    var isCarProjected = $isCarActivity;
+
+                    function normTr(str) {
+                        if (!str) return '';
+                        var map = {'İ':'i','I':'i','ı':'i','Ş':'s','ş':'s','Ğ':'g','ğ':'g','Ü':'u','ü':'u','Ö':'o','ö':'o','Ç':'c','ç':'c'};
+                        var out = '';
+                        for (var i = 0; i < str.length; i++) {
+                            var c = str.charAt(i);
+                            out += (map[c] !== undefined) ? map[c] : c.toLowerCase();
+                        }
+                        return out.trim();
+                    }
+
+                    function esc(s) {
+                        return String(s || '')
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;');
+                    }
+
+                    function buildTileHtml(app) {
+                        var firstChar = esc((app.name || '?').charAt(0).toUpperCase());
+                        var iconPart = app.icon
+                            ? '<img class="app-icon" src="' + app.icon + '" alt="" />'
+                            : '<div class="app-icon-fallback">' + firstChar + '</div>';
+                        var pinCls = app.pinned ? ' pinned' : '';
+                        var starChar = app.pinned ? '★' : '☆';
+                        return '<div class="app-tile' + pinCls + '" onclick="openApp(\'' + esc(app.pkg) + '\')">' +
+                            '<span class="pin-star" onclick="togglePinApp(\'' + esc(app.pkg) + '\', event)" title="Sabitle">' + starChar + '</span>' +
+                            iconPart +
+                            '<div class="app-name">' + esc(app.name) + '</div>' +
+                            '</div>';
+                    }
+
+                    function renderApps() {
+                        var q = normTr(document.getElementById('appSearchInput').value || '');
+                        var recSec = document.getElementById('recentsSection');
+                        var recGrid = document.getElementById('recentsGrid');
+                        var allGrid = document.getElementById('allAppsGrid');
+                        var titleEl = document.getElementById('allAppsTitle');
+
+                        var filtered = [];
+                        for (var i = 0; i < allApps.length; i++) {
+                            var a = allApps[i];
+                            if (!q || normTr(a.name).indexOf(q) !== -1 || normTr(a.pkg).indexOf(q) !== -1) {
+                                filtered.push(a);
+                            }
+                        }
+
+                        if (!q) {
+                            var quick = allApps.filter(function(x) { return x.pinned || (x.recentIdx !== undefined && x.recentIdx >= 0); });
+                            quick.sort(function(a, b) {
+                                if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+                                return (a.recentIdx || 99) - (b.recentIdx || 99);
+                            });
+                            quick = quick.slice(0, 8);
+                            if (quick.length > 0) {
+                                recSec.classList.remove('hidden');
+                                recGrid.innerHTML = quick.map(buildTileHtml).join('');
+                            } else {
+                                recSec.classList.add('hidden');
+                                recGrid.innerHTML = '';
+                            }
+                        } else {
+                            recSec.classList.add('hidden');
+                        }
+
+                        titleEl.textContent = q
+                            ? ('🔍 Eşleşen Uygulamalar (' + filtered.length + ')')
+                            : ('📲 Tüm Yüklü Uygulamalar (' + filtered.length + ')');
+                        allGrid.innerHTML = filtered.map(buildTileHtml).join('');
+                    }
+
+                    window.__onPhoneAppsLoaded = function(rawJson) {
+                        document.getElementById('loadingIndicator').classList.add('hidden');
+                        try {
+                            var data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+                            allApps = (data && data.apps) ? data.apps : [];
+                            if (data && data.pocketDimEnabled !== undefined) {
+                                pocketDimOn = !!data.pocketDimEnabled;
+                                document.getElementById('pocketDimSwitch').className = pocketDimOn ? 'switch on' : 'switch off';
+                            }
+                            if (data && data.touchMethodLabel) {
+                                document.getElementById('touchStatusDesc').textContent = data.touchMethodLabel;
+                                document.getElementById('touchStatusTitle').textContent = data.touchReady
+                                    ? '✅ Araçtan Dokunmatik Kontrol Hazır'
+                                    : '⚠️ Dokunmatik Kontrol İzni Gerekli';
+                            }
+                        } catch (e) {}
+                        renderApps();
+                    };
+
+                    window.openApp = function(pkg) {
+                        if (window.SenseysAppsBridge) {
+                            window.SenseysAppsBridge.launchApp(pkg, true);
+                        }
+                    };
+
+                    window.openDirectPhoneMirror = function() {
+                        if (window.SenseysAppsBridge) {
+                            window.SenseysAppsBridge.startFullMirror();
+                        }
+                    };
+
+                    window.togglePinApp = function(pkg, ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        if (!window.SenseysAppsBridge) return;
+                        var nowPinned = window.SenseysAppsBridge.togglePin(pkg);
+                        for (var i = 0; i < allApps.length; i++) {
+                            if (allApps[i].pkg === pkg) {
+                                allApps[i].pinned = !!nowPinned;
+                                break;
+                            }
+                        }
+                        renderApps();
+                    };
+
+                    window.togglePocketDim = function() {
+                        if (!window.SenseysAppsBridge) return;
+                        var next = !pocketDimOn;
+                        pocketDimOn = !!window.SenseysAppsBridge.setPocketDim(next);
+                        document.getElementById('pocketDimSwitch').className = pocketDimOn ? 'switch on' : 'switch off';
+                    };
+
+                    window.enableTouchAccessibility = function() {
+                        if (window.SenseysAppsBridge) {
+                            window.SenseysAppsBridge.openAccessibilitySettings();
+                        }
+                    };
+
+                    window.clearAppSearch = function() {
+                        var inp = document.getElementById('appSearchInput');
+                        inp.value = '';
+                        renderApps();
+                        try { inp.focus(); } catch (e) {}
+                        window.__senseysLastInput = inp;
+                    };
+
+                    window.startAppVoiceSearch = function() {
+                        var inp = document.getElementById('appSearchInput');
+                        try { inp.focus(); } catch (e) {}
+                        window.__senseysLastInput = inp;
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.startVoiceSearch === 'function') {
+                            window.SenseysMediaBridge.startVoiceSearch('apps_search');
+                        }
+                    };
+
+                    window.__onAppsVoiceSearch = function(spoken) {
+                        var inp = document.getElementById('appSearchInput');
+                        if (!inp) return;
+                        inp.value = spoken || '';
+                        renderApps();
+                    };
+
+                    window.openAppsCarKeyboard = function(ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        var inp = document.getElementById('appSearchInput');
+                        if (inp) {
+                            try { inp.focus(); } catch (e) {}
+                            window.__senseysLastInput = inp;
+                        }
+                        if (window.SenseysAppsBridge) {
+                            window.SenseysAppsBridge.openInAppKeyboard();
+                        }
+                    };
+
+                    (function initAppsHub() {
+                        var inp = document.getElementById('appSearchInput');
+                        if (inp) {
+                            inp.addEventListener('focus', function() { window.__senseysLastInput = inp; });
+                            inp.addEventListener('input', function() { renderApps(); });
+                        }
+                        if (window.SenseysAppsBridge && typeof window.SenseysAppsBridge.loadAppsAsync === 'function') {
+                            window.SenseysAppsBridge.loadAppsAsync();
+                        }
+                    })();
+                </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun buildLocalMusicHubHtml(): String {
+        return """
+            <!DOCTYPE html>
+            <html lang="tr">
+            <head>
+                <meta charset="UTF-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+                <title>Telefondaki Müzikler</title>
+                <style>
+                    * {
+                        box-sizing: border-box;
+                        margin: 0;
+                        padding: 0;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        -webkit-tap-highlight-color: transparent;
+                    }
+                    input {
+                        user-select: text !important;
+                        -webkit-user-select: text !important;
+                    }
+                    html, body {
+                        width: 100%;
+                        height: 100%;
+                        max-width: 100vw;
+                        overflow: hidden;
+                        background: radial-gradient(circle at top left, #2e1065 0%, #0b0f19 72%);
+                        color: #f8fafc;
+                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    }
+                    .shell {
+                        position: fixed;
+                        inset: 0;
+                        width: 100%;
+                        height: 100%;
+                        max-width: 100vw;
+                        overflow: hidden;
+                        display: flex;
+                        flex-direction: column;
+                        padding: 6px 8px 8px 8px;
+                        gap: 6px;
+                    }
+
+                    /* Tek Sıra Sabit Üst Menü */
+                    .music-topbar {
+                        height: 42px;
+                        min-height: 42px;
+                        max-height: 42px;
+                        width: 100%;
+                        min-width: 0;
+                        flex-shrink: 0;
+                        display: flex;
+                        flex-direction: row;
+                        align-items: center;
+                        justify-content: space-between;
+                        flex-wrap: nowrap;
+                        gap: 6px;
+                        background: rgba(15, 23, 42, 0.9);
+                        border: 1px solid rgba(167, 139, 250, 0.26);
+                        border-radius: 13px;
+                        padding: 0 8px;
+                        overflow: hidden;
+                    }
+                    .top-left {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        flex: 1;
+                        min-width: 0;
+                        overflow: hidden;
+                    }
+                    .top-right {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        flex-shrink: 0;
+                    }
+                    .icon-btn {
+                        width: 34px;
+                        height: 32px;
+                        border-radius: 9px;
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        background: rgba(255, 255, 255, 0.09);
+                        color: #ffffff;
+                        font-size: 14px;
+                        font-weight: 800;
+                        text-decoration: none;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                    }
+                    .icon-btn:active, .bar-btn:active {
+                        transform: scale(0.95);
+                    }
+                    .bar-btn {
+                        height: 32px;
+                        padding: 0 10px;
+                        border-radius: 9px;
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #ffffff;
+                        font-size: 12px;
+                        font-weight: 800;
+                        white-space: nowrap;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        flex-shrink: 0;
+                    }
+                    .bar-btn-folder {
+                        background: linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%);
+                        border-color: rgba(196, 181, 253, 0.55);
+                    }
+                    .scope-selector {
+                        height: 32px;
+                        padding: 0 10px;
+                        border-radius: 9px;
+                        background: rgba(124, 58, 237, 0.22);
+                        border: 1px solid rgba(196, 181, 253, 0.45);
+                        color: #ede9fe;
+                        font-size: 12px;
+                        font-weight: 800;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        min-width: 0;
+                        max-width: 100%;
+                        cursor: pointer;
+                        overflow: hidden;
+                    }
+                    .scope-selector-label {
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                        min-width: 0;
+                    }
+
+                    /* Ana Gövde: Yatayda Sol Player + Sağ Liste, Dikeyde Üst Player + Alt Liste */
+                    .music-body {
+                        flex: 1;
+                        min-height: 0;
+                        width: 100%;
+                        min-width: 0;
+                        display: flex;
+                        flex-direction: row;
+                        gap: 8px;
+                        overflow: hidden;
+                    }
+
+                    /* Sol Taraf: Player Kartı */
+                    .player-pane {
+                        width: clamp(232px, 36vw, 350px);
+                        flex-shrink: 0;
+                        min-width: 0;
+                        height: 100%;
+                        min-height: 0;
+                        background: linear-gradient(180deg, rgba(30, 27, 75, 0.9) 0%, rgba(15, 23, 42, 0.95) 100%);
+                        border: 1px solid rgba(167, 139, 250, 0.28);
+                        border-radius: 16px;
+                        padding: clamp(10px, 2.2vh, 16px) 14px;
+                        display: flex;
+                        flex-direction: column;
+                        justify-content: space-between;
+                        gap: clamp(6px, 1.4vh, 12px);
+                        overflow: hidden;
+                    }
+                    .art-row {
+                        display: flex;
+                        align-items: center;
+                        gap: 12px;
+                        width: 100%;
+                        min-width: 0;
+                    }
+                    .art-box {
+                        width: clamp(52px, 14vh, 72px);
+                        height: clamp(52px, 14vh, 72px);
+                        border-radius: 16px;
+                        background: linear-gradient(135deg, #6d28d9 0%, #1e40af 100%);
+                        border: 1px solid rgba(255, 255, 255, 0.18);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: clamp(24px, 5.5vh, 32px);
+                        overflow: hidden;
+                        flex-shrink: 0;
+                        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+                    }
+                    .art-box img {
+                        width: 100%;
+                        height: 100%;
+                        object-fit: cover;
+                    }
+                    .now-meta {
+                        flex: 1;
+                        min-width: 0;
+                        display: flex;
+                        flex-direction: column;
+                        justify-content: center;
+                        gap: 4px;
+                        overflow: hidden;
+                    }
+                    .now-title-viewport {
+                        width: 100%;
+                        min-width: 0;
+                        overflow: hidden;
+                        white-space: nowrap;
+                        font-size: clamp(15px, 3vh, 18px);
+                        font-weight: 800;
+                        color: #ffffff;
+                        line-height: 1.25;
+                    }
+                    .now-artist {
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: #c4b5fd;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+
+                    /* Müzik Ritim Görselleştirici (Visual Rhythm - 5 Görsel Modlu + Halka Modu) */
+                    .rhythm-visualizer {
+                        position: relative;
+                        width: 100%;
+                        height: clamp(44px, 13vh, 62px);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 4px 6px;
+                        margin-top: 2px;
+                        margin-bottom: 2px;
+                        cursor: pointer;
+                        border-radius: 11px;
+                        background: rgba(10, 14, 28, 0.42);
+                        border: 1px solid rgba(167, 139, 250, 0.16);
+                        transition: height 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+                        overflow: hidden;
+                    }
+                    .rhythm-visualizer.viz-style-4 {
+                        height: clamp(82px, 23vh, 122px);
+                        padding: 3px;
+                        background: radial-gradient(circle at center, rgba(124, 58, 237, 0.18) 0%, rgba(10, 14, 28, 0.52) 75%);
+                    }
+                    .rhythm-visualizer:active {
+                        background: rgba(255, 255, 255, 0.08);
+                        border-color: rgba(196, 181, 253, 0.45);
+                    }
+                    .rhythm-bars-wrap {
+                        width: 100%;
+                        height: 100%;
+                        display: flex;
+                        align-items: flex-end;
+                        justify-content: space-between;
+                        gap: 2.5px;
+                    }
+                    .rhythm-visualizer.viz-style-4 .rhythm-bars-wrap {
+                        display: none;
+                    }
+                    .ring-viz-canvas {
+                        display: none;
+                        width: 100%;
+                        height: 100%;
+                    }
+                    .rhythm-visualizer.viz-style-4 .ring-viz-canvas {
+                        display: block;
+                    }
+                    .viz-mode-badge {
+                        position: absolute;
+                        top: 3px;
+                        right: 6px;
+                        font-size: 9px;
+                        font-weight: 800;
+                        color: rgba(226, 232, 240, 0.72);
+                        background: rgba(15, 23, 42, 0.58);
+                        padding: 1px 6px;
+                        border-radius: 999px;
+                        pointer-events: none;
+                        letter-spacing: 0.2px;
+                    }
+
+                    /* Mod 0: Klasik Neon Çubuklar */
+                    .rhythm-visualizer.viz-style-0 .rbar {
+                        background: linear-gradient(180deg, #e879f9 0%, #38bdf8 50%, #6366f1 100%);
+                        box-shadow: 0 0 7px rgba(192, 132, 252, 0.5);
+                        border-radius: 4px;
+                    }
+
+                    /* Mod 1: Merkez Dalga (Simetrik Center Peak) */
+                    .rhythm-visualizer.viz-style-1 .rbar {
+                        background: linear-gradient(180deg, #00e5ff 0%, #7c3aed 55%, #ec4899 100%);
+                        box-shadow: 0 0 8px rgba(0, 229, 255, 0.55);
+                        border-radius: 5px;
+                    }
+
+                    /* Mod 2: Nokta & Işık Nabzı (Glowing Dots) */
+                    .rhythm-visualizer.viz-style-2 .rbar {
+                        background: radial-gradient(circle, #69f0ae 0%, #00b0ff 65%, #651fff 100%);
+                        box-shadow: 0 -2px 10px rgba(105, 240, 174, 0.85);
+                        border-radius: 50px;
+                    }
+
+                    /* Mod 3: Cyberpunk Pulsar (Alev & Gece Işığı) */
+                    .rhythm-visualizer.viz-style-3 .rbar {
+                        background: linear-gradient(180deg, #ff007f 0%, #ffeb3b 45%, #00f3ff 100%);
+                        box-shadow: 0 0 11px rgba(255, 0, 127, 0.75);
+                        border-radius: 3px;
+                    }
+
+                    .rbar {
+                        flex: 1;
+                        height: 100%;
+                        min-height: 3px;
+                        transform-origin: bottom;
+                        transform: scaleY(0.06);
+                        transition: transform 35ms linear, opacity 0.2s ease;
+                        will-change: transform;
+                        opacity: 0.35;
+                    }
+                    .rhythm-visualizer.playing .rbar {
+                        opacity: 1;
+                    }
+
+                    /* Kayan Yazı (Marquee) Animasyonu */
+                    .marquee-static {
+                        display: inline-block;
+                        max-width: 100%;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                        vertical-align: bottom;
+                    }
+                    .marquee-track {
+                        display: inline-flex;
+                        align-items: center;
+                        white-space: nowrap;
+                        will-change: transform;
+                        animation: senseysMarquee var(--mq-dur, 9s) linear infinite;
+                    }
+                    .marquee-track span {
+                        padding-right: 44px;
+                        white-space: nowrap;
+                    }
+                    @keyframes senseysMarquee {
+                        0%, 12% { transform: translateX(0); }
+                        100% { transform: translateX(-50%); }
+                    }
+
+                    .seek-wrap {
+                        width: 100%;
+                        min-width: 0;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 2px;
+                        margin-top: -2px;
+                    }
+                        flex-direction: column;
+                        gap: 3px;
+                    }
+                    .seek-slider {
+                        width: 100%;
+                        min-width: 0;
+                        height: 6px;
+                        accent-color: #a855f7;
+                        cursor: pointer;
+                    }
+                    .time-row {
+                        display: flex;
+                        justify-content: space-between;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #cbd5e1;
+                        font-variant-numeric: tabular-nums;
+                    }
+                    .transport-row {
+                        width: 100%;
+                        min-width: 0;
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 6px;
+                    }
+                    .ctrl-btn {
+                        flex: 1;
+                        max-width: 48px;
+                        height: clamp(36px, 9.5vh, 46px);
+                        border-radius: 12px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.07);
+                        color: #f8fafc;
+                        font-size: 16px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        min-width: 0;
+                    }
+                    .ctrl-btn:active {
+                        transform: scale(0.94);
+                    }
+                    .ctrl-btn.active {
+                        background: rgba(168, 85, 247, 0.34);
+                        border-color: #c084fc;
+                        color: #ffffff;
+                    }
+                    .ctrl-play {
+                        flex: 1.3;
+                        max-width: 62px;
+                        height: clamp(40px, 10.5vh, 52px);
+                        border-radius: 14px;
+                        background: linear-gradient(135deg, #9333ea 0%, #2563eb 100%);
+                        border-color: rgba(216, 180, 254, 0.65);
+                        font-size: 20px;
+                        box-shadow: 0 5px 15px rgba(147, 51, 234, 0.45);
+                    }
+                    .sub-actions {
+                        width: 100%;
+                        min-width: 0;
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                        gap: 6px;
+                    }
+                    .sub-btn {
+                        height: clamp(30px, 7.8vh, 36px);
+                        padding: 0 8px;
+                        border-radius: 10px;
+                        border: 1px solid rgba(255, 255, 255, 0.15);
+                        background: rgba(255, 255, 255, 0.07);
+                        color: #ffffff;
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 4px;
+                        min-width: 0;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+
+                    /* Sağ Taraf: Şarkı / Klasör Listesi */
+                    .playlist-pane {
+                        flex: 1;
+                        min-width: 0;
+                        height: 100%;
+                        min-height: 0;
+                        background: rgba(15, 23, 42, 0.9);
+                        border: 1px solid rgba(255, 255, 255, 0.1);
+                        border-radius: 16px;
+                        padding: 8px 10px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 6px;
+                        overflow: hidden;
+                    }
+                    .playlist-toolbar {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        width: 100%;
+                        min-width: 0;
+                        flex-shrink: 0;
+                        flex-wrap: nowrap;
+                    }
+                    .tab-chip {
+                        height: 30px;
+                        padding: 0 9px;
+                        border-radius: 9px;
+                        background: rgba(255, 255, 255, 0.06);
+                        border: 1px solid rgba(255, 255, 255, 0.12);
+                        color: #cbd5e1;
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        white-space: nowrap;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        flex-shrink: 0;
+                    }
+                    .tab-chip.active {
+                        background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+                        border-color: rgba(196, 181, 253, 0.65);
+                        color: #ffffff;
+                    }
+                    .search-mini {
+                        flex: 1;
+                        min-width: 70px;
+                        height: 30px;
+                        display: flex;
+                        align-items: center;
+                        gap: 4px;
+                        background: rgba(2, 6, 23, 0.68);
+                        border: 1px solid rgba(148, 163, 184, 0.25);
+                        border-radius: 9px;
+                        padding: 0 7px;
+                        overflow: hidden;
+                    }
+                    .search-inp {
+                        flex: 1;
+                        width: 100%;
+                        min-width: 0;
+                        background: transparent;
+                        border: none;
+                        color: #ffffff;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        outline: none;
+                    }
+                    .search-clear {
+                        color: #94a3b8;
+                        font-size: 12px;
+                        font-weight: 800;
+                        padding: 2px 4px;
+                        cursor: pointer;
+                        flex-shrink: 0;
+                    }
+
+                    .list-scroll {
+                        flex: 1;
+                        min-height: 0;
+                        width: 100%;
+                        min-width: 0;
+                        overflow-y: auto;
+                        overflow-x: hidden;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 5px;
+                    }
+
+                    /* Şarkı Satırı: Sadece İşaret + Şarkı Adı + Süre */
+                    .song-row {
+                        width: 100%;
+                        min-width: 0;
+                        min-height: 40px;
+                        padding: 8px 10px;
+                        border-radius: 11px;
+                        background: rgba(30, 41, 59, 0.52);
+                        border: 1px solid rgba(255, 255, 255, 0.06);
+                        display: flex;
+                        flex-direction: row;
+                        align-items: center;
+                        gap: 9px;
+                        cursor: pointer;
+                        overflow: hidden;
+                    }
+                    .song-row:active {
+                        background: rgba(124, 58, 237, 0.28);
+                    }
+                    .song-row.playing {
+                        background: linear-gradient(90deg, rgba(124, 58, 237, 0.42) 0%, rgba(37, 99, 235, 0.28) 100%);
+                        border-color: #c084fc;
+                        box-shadow: inset 3px 0 0 #00e5ff;
+                    }
+                    .song-marker {
+                        width: 24px;
+                        font-size: 12.5px;
+                        font-weight: 800;
+                        color: #64748b;
+                        text-align: center;
+                        flex-shrink: 0;
+                        font-variant-numeric: tabular-nums;
+                    }
+                    .song-row.playing .song-marker {
+                        color: #69f0ae;
+                        font-size: 14px;
+                    }
+                    .song-title-cell {
+                        flex: 1;
+                        min-width: 0;
+                        overflow: hidden;
+                        white-space: nowrap;
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: #e2e8f0;
+                    }
+                    .song-row.playing .song-title-cell {
+                        color: #ffffff;
+                        font-weight: 800;
+                    }
+                    .song-dur {
+                        flex-shrink: 0;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: #94a3b8;
+                        font-variant-numeric: tabular-nums;
+                        padding-left: 4px;
+                    }
+                    .song-row.playing .song-dur {
+                        color: #e9d5ff;
+                        font-weight: 800;
+                    }
+
+                    /* Klasör Seçim Satırı */
+                    .folder-row {
+                        width: 100%;
+                        min-width: 0;
+                        padding: 9px 10px;
+                        border-radius: 11px;
+                        background: rgba(30, 41, 59, 0.58);
+                        border: 1px solid rgba(255, 255, 255, 0.08);
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        cursor: pointer;
+                        overflow: hidden;
+                    }
+                    .folder-row.playing {
+                        border-color: #c084fc;
+                        background: rgba(124, 58, 237, 0.28);
+                    }
+                    .folder-info {
+                        flex: 1;
+                        min-width: 0;
+                        overflow: hidden;
+                    }
+                    .folder-name {
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        color: #ffffff;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .folder-sub {
+                        font-size: 11px;
+                        color: #94a3b8;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .folder-btns {
+                        display: flex;
+                        align-items: center;
+                        gap: 5px;
+                        flex-shrink: 0;
+                    }
+                    .mini-act {
+                        height: 28px;
+                        padding: 0 9px;
+                        border-radius: 8px;
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #ffffff;
+                        font-size: 11px;
+                        font-weight: 800;
+                        cursor: pointer;
+                    }
+                    .mini-act-play {
+                        background: linear-gradient(135deg, #00c853 0%, #00897b 100%);
+                        border-color: rgba(105, 240, 174, 0.5);
+                    }
+
+                    .perm-box {
+                        padding: 18px 14px;
+                        border-radius: 14px;
+                        background: rgba(30, 41, 59, 0.72);
+                        border: 1px dashed rgba(167, 139, 250, 0.5);
+                        text-align: center;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        gap: 10px;
+                    }
+                    .hidden {
+                        display: none !important;
+                    }
+
+                    /* Telefonda Dik Ekran (Portrait) Düzeni */
+                    @media (orientation: portrait), (max-width: 540px) {
+                        .music-body {
+                            flex-direction: column;
+                        }
+                        .player-pane {
+                            width: 100%;
+                            height: auto;
+                            flex-shrink: 0;
+                            padding: 10px 12px;
+                            gap: 7px;
+                        }
+                        .art-box {
+                            width: 52px;
+                            height: 52px;
+                            font-size: 24px;
+                        }
+                        .now-title-viewport {
+                            font-size: 15px;
+                        }
+                        .ctrl-btn {
+                            height: 40px;
+                            max-width: none;
+                        }
+                        .ctrl-play {
+                            height: 44px;
+                            max-width: none;
+                        }
+                        .sub-btn {
+                            height: 33px;
+                        }
+                        .hide-xs {
+                            display: none !important;
+                        }
+                    }
+
+                    /* Ana Ekran Tıklandığında Büyük Ortalanmış EVET / HAYIR Penceresi */
+                    .stop-music-backdrop {
+                        display: none;
+                        position: fixed;
+                        inset: 0;
+                        z-index: 9999;
+                        background: rgba(6, 9, 18, 0.84);
+                        backdrop-filter: blur(5px);
+                        -webkit-backdrop-filter: blur(5px);
+                        padding: 18px;
+                        align-items: center;
+                        justify-content: center;
+                    }
+                    .stop-music-backdrop.open {
+                        display: flex;
+                    }
+                    .stop-music-dialog {
+                        position: relative;
+                        width: min(92vw, 560px);
+                        background: linear-gradient(160deg, #251454 0%, #0f172a 100%);
+                        border: 2px solid rgba(196, 181, 253, 0.52);
+                        border-radius: 26px;
+                        padding: clamp(22px, 4.5vh, 34px) clamp(18px, 4vw, 32px);
+                        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        gap: clamp(14px, 2.8vh, 22px);
+                        text-align: center;
+                    }
+                    .stop-music-close {
+                        position: absolute;
+                        top: 12px;
+                        right: 12px;
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 50%;
+                        border: 1px solid rgba(255, 255, 255, 0.18);
+                        background: rgba(255, 255, 255, 0.08);
+                        color: #cbd5e1;
+                        font-size: 15px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                    }
+                    .stop-music-icon {
+                        width: 60px;
+                        height: 60px;
+                        border-radius: 18px;
+                        background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%);
+                        border: 1px solid rgba(216, 180, 254, 0.55);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 28px;
+                        box-shadow: 0 8px 22px rgba(124, 58, 237, 0.45);
+                    }
+                    .stop-music-title {
+                        font-size: clamp(20px, 3.6vw, 26px);
+                        font-weight: 900;
+                        color: #ffffff;
+                        line-height: 1.3;
+                        letter-spacing: 0.2px;
+                    }
+                    .stop-music-sub {
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: #cbd5e1;
+                        line-height: 1.4;
+                    }
+                    .stop-music-actions {
+                        width: 100%;
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                        gap: 14px;
+                        margin-top: 4px;
+                    }
+                    .stop-choice-btn {
+                        min-height: clamp(64px, 14vh, 84px);
+                        border-radius: 18px;
+                        padding: 12px 10px;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 4px;
+                        color: #ffffff;
+                        cursor: pointer;
+                        transition: transform 0.12s ease;
+                    }
+                    .stop-choice-btn:active {
+                        transform: scale(0.96);
+                    }
+                    .stop-choice-yes {
+                        background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+                        border: 2px solid rgba(252, 165, 165, 0.7);
+                        box-shadow: 0 10px 24px rgba(220, 38, 38, 0.42);
+                    }
+                    .stop-choice-no {
+                        background: linear-gradient(135deg, #10b981 0%, #047857 100%);
+                        border: 2px solid rgba(110, 231, 183, 0.7);
+                        box-shadow: 0 10px 24px rgba(16, 185, 129, 0.38);
+                    }
+                    .stop-choice-main {
+                        font-size: clamp(20px, 3.2vw, 25px);
+                        font-weight: 900;
+                        letter-spacing: 0.8px;
+                    }
+                    .stop-choice-hint {
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        color: rgba(255, 255, 255, 0.88);
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="shell">
+                    <!-- TEK SIRA ÜST MENÜ -->
+                    <div class="music-topbar">
+                        <div class="top-left">
+                            <a class="icon-btn" href="senseys://settings" title="Tüm Ayarlar ve Kontrol Merkezi">⚙️</a>
+                            <button type="button" class="bar-btn" onclick="onMusicHomeClicked(false)" title="Ana Ekran">
+                                <span>🏠</span><span class="hide-xs">Ana Ekran</span>
+                            </button>
+                            <div id="scopeSelectorBtn" class="scope-selector" onclick="toggleFoldersView()">
+                                <span>📁</span>
+                                <span id="scopeBadge" class="scope-selector-label">Tüm Müzikler</span>
+                                <span style="font-size:10px; opacity:0.8;">▾</span>
+                            </div>
+                        </div>
+                        <div class="top-right">
+                            <button type="button" class="bar-btn bar-btn-folder" onclick="pickCustomFolder()">
+                                <span>📂</span><span>Klasör Seç</span>
+                            </button>
+                            <button type="button" class="icon-btn" onclick="rescanMusic()" title="Yeniden Tara">🔄</button>
+                        </div>
+                    </div>
+
+                    <div class="music-body">
+                        <!-- SOL TARAF (DİK EKRANDA ÜST): PLAYER -->
+                        <div class="player-pane">
+                            <div class="art-row">
+                                <div id="artBox" class="art-box">🎵</div>
+                                <div class="now-meta">
+                                    <div id="nowTitleViewport" class="now-title-viewport">Şarkı Seçin</div>
+                                    <div id="nowArtist" class="now-artist">Telefondaki Müzikler</div>
+                                </div>
+                            </div>
+
+                            <!-- MÜZİK RİTİM GÖRSELLEŞTİRİCİ (24 BANT + HALKA MODU) -->
+                            <div id="rhythmVis" class="rhythm-visualizer viz-style-4" onclick="cycleVisualizerStyle()" title="Görsel Modu Değiştirmek İçin Dokunun">
+                                <span id="vizModeBadge" class="viz-mode-badge">🌀 Halka</span>
+                                <div id="rhythmBarsWrap" class="rhythm-bars-wrap">
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
+                                </div>
+                                <canvas id="ringVizCanvas" class="ring-viz-canvas"></canvas>
+                            </div>
+
+                            <div class="seek-wrap">
+                                <input id="seekSlider" type="range" class="seek-slider" min="0" max="1000" value="0" />
+                                <div class="time-row">
+                                    <span id="curTimeText">00:00</span>
+                                    <span id="durTimeText">00:00</span>
+                                </div>
+                            </div>
+
+                            <div class="transport-row">
+                                <button id="btnShuffle" type="button" class="ctrl-btn" onclick="toggleShuffle()" title="Karışık Çal">🔀</button>
+                                <button type="button" class="ctrl-btn" onclick="prevTrack()">⏮</button>
+                                <button id="btnPlayPause" type="button" class="ctrl-btn ctrl-play" onclick="togglePlayPause()">▶</button>
+                                <button type="button" class="ctrl-btn" onclick="nextTrack()">⏭</button>
+                                <button id="btnRepeat" type="button" class="ctrl-btn active" onclick="cycleRepeat()" title="Tekrar Modu">🔁</button>
+                            </div>
+                        </div>
+
+                        <!-- SAĞ TARAF (DİK EKRANDA ALT): SEÇİLEN KLASÖRDEKİ ŞARKILAR -->
+                        <div class="playlist-pane">
+                            <div class="playlist-toolbar">
+                                <span id="chipCurrentFolder" class="tab-chip active" onclick="showActiveSongsList()">🎵 Şarkılar</span>
+                                <span id="chipFolders" class="tab-chip" onclick="switchView('folders')">📁 Klasörler</span>
+                                <span id="chipAll" class="tab-chip" onclick="selectAllTracksScope()">Tümü</span>
+                                <span id="chipFavs" class="tab-chip" onclick="selectFavsScope()">❤️</span>
+                                <div class="search-mini">
+                                    <span style="font-size:11px;">🔍</span>
+                                    <input id="musicSearchInput" type="text" class="search-inp" placeholder="Ara..." />
+                                    <span class="search-clear" onclick="clearSearch()">✕</span>
+                                </div>
+                                <button type="button" class="icon-btn" style="width:30px; height:30px; font-size:12px;" onclick="startMusicVoice()">🎤</button>
+                                <button type="button" class="icon-btn hide-xs" data-keep-kb="1" style="width:30px; height:30px; font-size:12px;" onclick="openMusicKeyboard(event)">⌨️</button>
+                            </div>
+
+                            <div id="permPromptBox" class="perm-box hidden">
+                                <div style="font-size:14px; font-weight:800;">🔓 Müziklere Erişim İzni Gerekli</div>
+                                <div style="font-size:12px; color:#cbd5e1; line-height:1.4;">
+                                    Tüm müzikleri görmek için izin verin veya üstten klasör seçin.
+                                </div>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+                                    <button type="button" class="bar-btn bar-btn-folder" onclick="grantAudioPerm()">🔓 İzin Ver</button>
+                                    <button type="button" class="bar-btn" onclick="pickCustomFolder()">📂 Klasör Seç</button>
+                                </div>
+                            </div>
+
+                            <div id="listContainer" class="list-scroll"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ANA EKRANA DÖNERKEN MÜZİĞİ DURDURMA ONAY PENCERESİ -->
+                <div id="stopMusicConfirmModal" class="stop-music-backdrop" onclick="onStopModalBackdropClick(event)">
+                    <div class="stop-music-dialog">
+                        <button type="button" class="stop-music-close" onclick="closeStopMusicModal()" title="Vazgeç">✕</button>
+                        <div class="stop-music-icon">🎵</div>
+                        <div class="stop-music-title">Müziği durdurmak istiyor musunuz?</div>
+                        <div class="stop-music-sub">Ana ekrana geçiliyor. "Hayır" seçerseniz müzik arka planda çalmaya devam eder.</div>
+                        <div class="stop-music-actions">
+                            <button type="button" class="stop-choice-btn stop-choice-yes" onclick="confirmStopMusicChoice(true)">
+                                <span class="stop-choice-main">EVET</span>
+                                <span class="stop-choice-hint">Müziği Durdur</span>
+                            </button>
+                            <button type="button" class="stop-choice-btn stop-choice-no" onclick="confirmStopMusicChoice(false)">
+                                <span class="stop-choice-main">HAYIR</span>
+                                <span class="stop-choice-hint">Çalmaya Devam Et</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <script>
+                    var tracks = [];
+                    var folders = [];
+                    var hasPerm = true;
+                    var pState = {
+                        isActive: false,
+                        isPlaying: false,
+                        activeScope: 'ALL',
+                        scopeLabel: 'Tüm Müzikler',
+                        shuffle: false,
+                        repeat: 'ALL',
+                        posMs: 0,
+                        durMs: 0,
+                        currentTrack: null
+                    };
+                    var viewMode = 'songs'; // 'songs' | 'folders'
+                    var browsingScope = 'ALL'; // 'ALL' | 'FAVS' | 'FOLDER:<id>'
+                    var lastRenderedTrackId = '';
+                    var lastNowPlayingTitle = null;
+                    var lastArtTrackId = '';
+                    var isUserSeeking = false;
+                    var pendingHomeCustomize = false;
+
+                    window.__promptStopMusicBeforeHome = function(openCustomize) {
+                        pendingHomeCustomize = !!openCustomize;
+                        var modal = document.getElementById('stopMusicConfirmModal');
+                        if (modal) modal.classList.add('open');
+                    };
+
+                    window.onMusicHomeClicked = function(openCustomize) {
+                        var playingNow = !!pState.isPlaying;
+                        try {
+                            if (window.SenseysMusicBridge && typeof window.SenseysMusicBridge.isMusicPlayingNow === 'function') {
+                                playingNow = playingNow || !!window.SenseysMusicBridge.isMusicPlayingNow();
+                            }
+                        } catch (e) {}
+                        if (playingNow) {
+                            window.__promptStopMusicBeforeHome(openCustomize);
+                        } else {
+                            window.location.href = openCustomize
+                                ? 'senseys://home-confirmed?customize=1'
+                                : 'senseys://home-confirmed';
+                        }
+                    };
+
+                    window.closeStopMusicModal = function() {
+                        var modal = document.getElementById('stopMusicConfirmModal');
+                        if (modal) modal.classList.remove('open');
+                    };
+
+                    window.onStopModalBackdropClick = function(ev) {
+                        if (ev && ev.target && ev.target.id === 'stopMusicConfirmModal') {
+                            closeStopMusicModal();
+                        }
+                    };
+
+                    window.confirmStopMusicChoice = function(shouldStop) {
+                        closeStopMusicModal();
+                        if (shouldStop && window.SenseysMusicBridge && typeof window.SenseysMusicBridge.stopMusicAction === 'function') {
+                            window.SenseysMusicBridge.stopMusicAction();
+                        }
+                        window.location.href = pendingHomeCustomize
+                            ? 'senseys://home-confirmed?customize=1'
+                            : 'senseys://home-confirmed';
+                    };
+
+                    function esc(s) {
+                        return String(s || '')
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;');
+                    }
+
+                    function escJs(s) {
+                        return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                    }
+
+                    function normTr(str) {
+                        if (!str) return '';
+                        var map = {'İ':'i','I':'i','ı':'i','Ş':'s','ş':'s','Ğ':'g','ğ':'g','Ü':'u','ü':'u','Ö':'o','ö':'o','Ç':'c','ç':'c'};
+                        var out = '';
+                        for (var i = 0; i < str.length; i++) {
+                            var c = str.charAt(i);
+                            out += (map[c] !== undefined) ? map[c] : c.toLowerCase();
+                        }
+                        return out.trim();
+                    }
+
+                    function fmtTime(ms) {
+                        if (!ms || ms <= 0) return '--:--';
+                        var totalSec = Math.max(0, Math.floor(ms / 1000));
+                        var m = Math.floor(totalSec / 60);
+                        var s = totalSec % 60;
+                        return (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
+                    }
+
+                    /* Yalnızca metin kutuya sığmıyorsa kayan yazı (marquee) uygular */
+                    function applySmartMarquee(containerEl, rawText) {
+                        if (!containerEl) return;
+                        var text = String(rawText || '');
+                        containerEl.innerHTML = '<span class="marquee-static">' + esc(text) + '</span>';
+                        requestAnimationFrame(function() {
+                            var probe = containerEl.firstElementChild;
+                            if (!probe) return;
+                            if (probe.scrollWidth > containerEl.clientWidth + 2) {
+                                var durSec = Math.max(6.5, Math.min(22, text.length * 0.24)).toFixed(1) + 's';
+                                containerEl.innerHTML =
+                                    '<div class="marquee-track" style="--mq-dur:' + durSec + ';">' +
+                                        '<span>' + esc(text) + '</span>' +
+                                        '<span>' + esc(text) + '</span>' +
+                                    '</div>';
+                            }
+                        });
+                    }
+
+                    function updatePlayerUi(forceTitleCheck) {
+                        document.getElementById('scopeBadge').textContent = pState.scopeLabel || 'Tüm Müzikler';
+                        var tr = pState.currentTrack;
+                        var artBox = document.getElementById('artBox');
+                        var titleVp = document.getElementById('nowTitleViewport');
+                        var rVis = document.getElementById('rhythmVis');
+
+                        if (rVis) {
+                            rVis.classList.toggle('playing', !!pState.isPlaying);
+                        }
+
+                        if (tr) {
+                            var newTitle = tr.title || 'Bilinmeyen Şarkı';
+                            if (forceTitleCheck || lastNowPlayingTitle !== newTitle) {
+                                lastNowPlayingTitle = newTitle;
+                                applySmartMarquee(titleVp, newTitle);
+                            }
+                            var artistEl = document.getElementById('nowArtist');
+                            if (artistEl) artistEl.textContent = tr.artist || '';
+                            var folderEl = document.getElementById('nowFolder');
+                            if (folderEl) folderEl.textContent = '📂 ' + (tr.folderName || 'Müzik');
+                            if (tr.art) {
+                                if (lastArtTrackId !== tr.id) {
+                                    lastArtTrackId = tr.id;
+                                    artBox.innerHTML = '<img src="' + esc(tr.art) + '" onerror="this.parentNode.textContent=\'🎵\'" />';
+                                }
+                            } else {
+                                lastArtTrackId = '';
+                                artBox.textContent = pState.isPlaying ? '🎶' : '🎵';
+                            }
+                            var favBtn = document.getElementById('btnFavCurrent');
+                            if (favBtn) favBtn.textContent = tr.fav ? '❤️ Favoride' : '🤍 Favori';
+                        } else {
+                            titleVp.textContent = 'Şarkı Seçin';
+                        }
+
+                        document.getElementById('btnPlayPause').textContent = pState.isPlaying ? '⏸' : '▶';
+                        document.getElementById('btnShuffle').classList.toggle('active', !!pState.shuffle);
+
+                        var repBtn = document.getElementById('btnRepeat');
+                        if (pState.repeat === 'ONE') {
+                            repBtn.textContent = '🔂';
+                            repBtn.classList.add('active');
+                        } else if (pState.repeat === 'ALL') {
+                            repBtn.textContent = '🔁';
+                            repBtn.classList.add('active');
+                        } else {
+                            repBtn.textContent = '➡️';
+                            repBtn.classList.remove('active');
+                        }
+
+                        if (!isUserSeeking) {
+                            updateSeekUi(pState.posMs || 0, pState.durMs || 0);
+                        }
+                    }
+
+                    function updateSeekUi(posMs, durMs) {
+                        document.getElementById('curTimeText').textContent = posMs > 0 ? fmtTime(posMs) : '00:00';
+                        document.getElementById('durTimeText').textContent = durMs > 0 ? fmtTime(durMs) : '00:00';
+                        var slider = document.getElementById('seekSlider');
+                        if (durMs > 0) {
+                            slider.value = Math.min(1000, Math.max(0, Math.round((posMs / durMs) * 1000)));
+                        } else {
+                            slider.value = 0;
+                        }
+                    }
+
+                    function getFolderObj(fId) {
+                        for (var i = 0; i < folders.length; i++) {
+                            if (folders[i].id === fId) return folders[i];
+                        }
+                        return null;
+                    }
+
+                    function updateToolbarChips() {
+                        var isFolders = (viewMode === 'folders');
+                        var isAll = (!isFolders && browsingScope === 'ALL');
+                        var isFavs = (!isFolders && browsingScope === 'FAVS');
+                        var isFolderSongs = (!isFolders && browsingScope.indexOf('FOLDER:') === 0);
+
+                        var folderChip = document.getElementById('chipCurrentFolder');
+                        if (browsingScope.indexOf('FOLDER:') === 0) {
+                            var fObj = getFolderObj(browsingScope.substring(7));
+                            folderChip.textContent = '📁 ' + (fObj ? fObj.name : 'Klasör');
+                            folderChip.classList.remove('hidden');
+                        } else {
+                            folderChip.textContent = '🎵 Liste';
+                            folderChip.classList.toggle('hidden', isAll || isFavs);
+                        }
+
+                        folderChip.classList.toggle('active', isFolderSongs);
+                        document.getElementById('chipFolders').classList.toggle('active', isFolders);
+                        document.getElementById('chipAll').classList.toggle('active', isAll);
+                        document.getElementById('chipFavs').classList.toggle('active', isFavs);
+                    }
+
+                    function renderList(scrollActiveIntoView) {
+                        updateToolbarChips();
+                        var permBox = document.getElementById('permPromptBox');
+                        var listEl = document.getElementById('listContainer');
+                        var q = normTr(document.getElementById('musicSearchInput').value || '');
+
+                        if (!hasPerm && tracks.length === 0) {
+                            permBox.classList.remove('hidden');
+                            listEl.innerHTML = '';
+                            return;
+                        }
+                        permBox.classList.add('hidden');
+
+                        if (viewMode === 'folders') {
+                            var fMatches = folders.filter(function(f) {
+                                return !q || normTr(f.name).indexOf(q) !== -1 || normTr(f.path).indexOf(q) !== -1;
+                            });
+                            if (fMatches.length === 0) {
+                                listEl.innerHTML = '<div style="padding:18px; text-align:center; color:#94a3b8; font-size:12.5px; font-weight:700;">Klasör bulunamadı. Üstteki "📂 Klasör Seç" butonuyla klasör ekleyebilirsiniz.</div>';
+                                return;
+                            }
+                            var fHtml = '';
+                            for (var i = 0; i < fMatches.length; i++) {
+                                var f = fMatches[i];
+                                var isPlayingFolder = (pState.activeScope === ('FOLDER:' + f.id));
+                                var remBtn = f.isCustom
+                                    ? '<button type="button" class="mini-act" style="color:#fca5a5;" onclick="removeSafFolder(\'' + escJs(f.safUri) + '\', event)">✕</button>'
+                                    : '';
+                                fHtml += '<div class="folder-row' + (isPlayingFolder ? ' playing' : '') + '" onclick="openAndListFolder(\'' + escJs(f.id) + '\', false)">' +
+                                    '<div class="folder-info">' +
+                                        '<div class="folder-name">' + (isPlayingFolder ? '🔊 ' : '📁 ') + esc(f.name) + '</div>' +
+                                        '<div class="folder-sub">' + f.count + ' şarkı • ' + esc(f.path) + '</div>' +
+                                    '</div>' +
+                                    '<div class="folder-btns">' +
+                                        '<button type="button" class="mini-act mini-act-play" onclick="openAndListFolder(\'' + escJs(f.id) + '\', true, false, event)">▶ Çal</button>' +
+                                        '<button type="button" class="mini-act" onclick="openAndListFolder(\'' + escJs(f.id) + '\', true, true, event)">🔀</button>' +
+                                        remBtn +
+                                    '</div>' +
+                                '</div>';
+                            }
+                            listEl.innerHTML = fHtml;
+                            return;
+                        }
+
+                        /* Şarkı Listesi Görünümü: Seçilen Klasör / Tüm Müzikler / Favoriler */
+                        var pool = [];
+                        if (browsingScope.indexOf('FOLDER:') === 0) {
+                            var targetFid = browsingScope.substring(7);
+                            pool = tracks.filter(function(t) { return t.folderId === targetFid; });
+                        } else if (browsingScope === 'FAVS') {
+                            pool = tracks.filter(function(t) { return !!t.fav; });
+                        } else {
+                            pool = tracks;
+                        }
+
+                        if (q) {
+                            pool = pool.filter(function(t) {
+                                return normTr(t.title).indexOf(q) !== -1 || normTr(t.artist).indexOf(q) !== -1;
+                            });
+                        }
+
+                        if (pool.length === 0) {
+                            listEl.innerHTML = '<div style="padding:20px; text-align:center; color:#94a3b8; font-size:12.5px; font-weight:700;">Şarkı bulunamadı.</div>';
+                            return;
+                        }
+
+                        var curId = (pState.currentTrack && pState.currentTrack.id) ? pState.currentTrack.id : '';
+                        var sHtml = '';
+                        var maxItems = Math.min(pool.length, 600);
+                        for (var m = 0; m < maxItems; m++) {
+                            var t = pool[m];
+                            var isCur = (t.id === curId);
+                            var effDur = (isCur && pState.durMs > 0) ? pState.durMs : t.durMs;
+                            var markerHtml = isCur ? (pState.isPlaying ? '🔊' : '⏸') : (m + 1);
+                            sHtml += '<div id="' + (isCur ? 'activeSongRow' : ('sr_' + m)) + '" class="song-row' + (isCur ? ' playing' : '') + '" onclick="onSongClicked(\'' + escJs(t.id) + '\')">' +
+                                '<span class="song-marker">' + markerHtml + '</span>' +
+                                '<div ' + (isCur ? 'id="activeSongTitleCell" ' : '') + 'class="song-title-cell">' +
+                                    '<span class="marquee-static">' + esc(t.title) + '</span>' +
+                                '</div>' +
+                                '<span id="dur_' + esc(t.id) + '" class="song-dur">' + fmtTime(effDur) + '</span>' +
+                            '</div>';
+                        }
+                        listEl.innerHTML = sHtml;
+
+                        /* Yalnızca çalmakta olan şarkının adı uzunsa kayan yazı uygula */
+                        if (curId && pState.currentTrack) {
+                            var activeCell = document.getElementById('activeSongTitleCell');
+                            if (activeCell) {
+                                applySmartMarquee(activeCell, pState.currentTrack.title || '');
+                            }
+                            if (scrollActiveIntoView) {
+                                var activeRow = document.getElementById('activeSongRow');
+                                if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+                                    try { activeRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { activeRow.scrollIntoView(false); }
+                                }
+                            }
+                        }
+                    }
+
+                    window.toggleFoldersView = function() {
+                        viewMode = (viewMode === 'folders') ? 'songs' : 'folders';
+                        renderList(false);
+                    };
+
+                    window.switchView = function(mode) {
+                        viewMode = mode;
+                        renderList(false);
+                    };
+
+                    window.showActiveSongsList = function() {
+                        if (pState.activeScope && pState.activeScope.indexOf('FOLDER:') === 0) {
+                            browsingScope = pState.activeScope;
+                        }
+                        viewMode = 'songs';
+                        renderList(true);
+                    };
+
+                    window.selectAllTracksScope = function() {
+                        browsingScope = 'ALL';
+                        viewMode = 'songs';
+                        renderList(false);
+                    };
+
+                    window.selectFavsScope = function() {
+                        browsingScope = 'FAVS';
+                        viewMode = 'songs';
+                        renderList(false);
+                    };
+
+                    window.openAndListFolder = function(folderId, startPlayback, shuffle, ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        browsingScope = 'FOLDER:' + folderId;
+                        viewMode = 'songs';
+                        renderList(false);
+                        if (startPlayback && window.SenseysMusicBridge) {
+                            window.SenseysMusicBridge.playFolderTracks(folderId, '', !!shuffle, true);
+                        }
+                    };
+
+                    window.onSongClicked = function(trackId) {
+                        if (!window.SenseysMusicBridge) return;
+                        if (browsingScope.indexOf('FOLDER:') === 0) {
+                            window.SenseysMusicBridge.playFolderTracks(browsingScope.substring(7), trackId, false, false);
+                        } else if (browsingScope === 'FAVS') {
+                            window.SenseysMusicBridge.playFavoriteTracks(trackId);
+                        } else {
+                            window.SenseysMusicBridge.playAllTracks(trackId, false, false);
+                        }
+                    };
+
+                    window.togglePlayPause = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.togglePlayPauseAction();
+                    };
+
+                    window.nextTrack = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.nextAction();
+                    };
+
+                    window.prevTrack = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.prevAction();
+                    };
+
+                    window.toggleShuffle = function() {
+                        if (window.SenseysMusicBridge) {
+                            pState.shuffle = !!window.SenseysMusicBridge.toggleShuffleAction();
+                            updatePlayerUi(false);
+                        }
+                    };
+
+                    window.cycleRepeat = function() {
+                        if (window.SenseysMusicBridge) {
+                            pState.repeat = window.SenseysMusicBridge.cycleRepeatAction();
+                            updatePlayerUi(false);
+                        }
+                    };
+
+                    window.toggleCurrentFav = function() {
+                        if (!pState.currentTrack || !pState.currentTrack.id || !window.SenseysMusicBridge) return;
+                        var id = pState.currentTrack.id;
+                        var nowFav = !!window.SenseysMusicBridge.toggleFavoriteAction(id);
+                        pState.currentTrack.fav = nowFav;
+                        for (var i = 0; i < tracks.length; i++) {
+                            if (tracks[i].id === id) { tracks[i].fav = nowFav; break; }
+                        }
+                        updatePlayerUi(false);
+                        if (browsingScope === 'FAVS') renderList(false);
+                    };
+
+                    window.grantAudioPerm = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.requestPermission();
+                    };
+
+                    window.pickCustomFolder = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.pickFolder();
+                    };
+
+                    window.removeSafFolder = function(safUri, ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.removeCustomFolder(safUri);
+                    };
+
+                    window.rescanMusic = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.loadLibraryAsync(true);
+                    };
+
+                    window.openEqualizerPanel = function() {
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.openEqualizer();
+                    };
+
+                    window.clearSearch = function() {
+                        var inp = document.getElementById('musicSearchInput');
+                        inp.value = '';
+                        renderList(false);
+                        try { inp.focus(); } catch (e) {}
+                        window.__senseysLastInput = inp;
+                    };
+
+                    window.startMusicVoice = function() {
+                        var inp = document.getElementById('musicSearchInput');
+                        try { inp.focus(); } catch (e) {}
+                        window.__senseysLastInput = inp;
+                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.startVoiceSearch === 'function') {
+                            window.SenseysMediaBridge.startVoiceSearch('music_search');
+                        }
+                    };
+
+                    window.__onMusicVoiceSearch = function(spoken) {
+                        var inp = document.getElementById('musicSearchInput');
+                        if (!inp) return;
+                        inp.value = spoken || '';
+                        renderList(false);
+                    };
+
+                    window.openMusicKeyboard = function(ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        var inp = document.getElementById('musicSearchInput');
+                        if (inp) {
+                            try { inp.focus(); } catch (e) {}
+                            window.__senseysLastInput = inp;
+                        }
+                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.openKeyboard();
+                    };
+
+                    window.__onLocalMusicLibraryLoaded = function(rawJson) {
+                        try {
+                            var data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+                            hasPerm = !!(data && data.hasPermission);
+                            tracks = (data && data.tracks) ? data.tracks : [];
+                            folders = (data && data.folders) ? data.folders : [];
+                            if (data && data.state) {
+                                pState = data.state;
+                            }
+                            if (data && data.autoSelectFolderId) {
+                                browsingScope = 'FOLDER:' + data.autoSelectFolderId;
+                                viewMode = 'songs';
+                            } else if (pState && pState.activeScope) {
+                                browsingScope = pState.activeScope;
+                                viewMode = 'songs';
+                            } else if (folders.length > 0 && folders[0].isCustom) {
+                                browsingScope = 'FOLDER:' + folders[0].id;
+                                viewMode = 'songs';
+                            }
+                        } catch (e) {}
+                        lastRenderedTrackId = (pState.currentTrack && pState.currentTrack.id) ? pState.currentTrack.id : '';
+                        updatePlayerUi(true);
+                        renderList(true);
+                    };
+
+                    window.__onLocalMusicStateUpdated = function(rawJson) {
+                        var prevId = lastRenderedTrackId;
+                        var prevScope = pState.activeScope;
+                        try {
+                            var st = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+                            if (st) pState = st;
+                        } catch (e) {}
+                        if (pState.activeScope && pState.activeScope !== prevScope) {
+                            browsingScope = pState.activeScope;
+                            viewMode = 'songs';
+                        }
+                        var curId = (pState.currentTrack && pState.currentTrack.id) ? pState.currentTrack.id : '';
+                        var trackChanged = (curId !== prevId);
+                        lastRenderedTrackId = curId;
+                        updatePlayerUi(trackChanged);
+                        renderList(trackChanged);
+                    };
+
+                    window.__onLocalMusicProgress = function(posMs, durMs, isPlaying) {
+                        pState.posMs = posMs;
+                        pState.durMs = durMs;
+                        pState.isPlaying = !!isPlaying;
+                        var rVis = document.getElementById('rhythmVis');
+                        if (rVis) {
+                            rVis.classList.toggle('playing', !!isPlaying);
+                        }
+                        if (!isUserSeeking) {
+                            updateSeekUi(posMs, durMs);
+                        }
+                        if (durMs > 0 && pState.currentTrack && pState.currentTrack.id) {
+                            var durSpan = document.getElementById('dur_' + pState.currentTrack.id);
+                            if (durSpan && durSpan.textContent === '--:--') {
+                                durSpan.textContent = fmtTime(durMs);
+                            }
+                        }
+                    };
+
+                    var currentVizStyle = 4;
+                    try {
+                        var savedViz = parseInt(localStorage.getItem('senseys_music_viz_style') || '4', 10);
+                        if (!isNaN(savedViz) && savedViz >= 0 && savedViz < 5) currentVizStyle = savedViz;
+                    } catch (e) {}
+                    var VIZ_STYLE_NAMES = [
+                        "📊 Neon",
+                        "🌊 Dalga",
+                        "✨ Nabız",
+                        "🔥 Pulsar",
+                        "🌀 Halka"
+                    ];
+                    var cachedRbars = null;
+                    var ringPhaseAngle = 0;
+
+                    function applyVizStyleUi() {
+                        var rVis = document.getElementById('rhythmVis');
+                        if (!rVis) return;
+                        var isP = !!(pState && pState.isPlaying);
+                        rVis.className = 'rhythm-visualizer viz-style-' + currentVizStyle + (isP ? ' playing' : '');
+                        rVis.setAttribute('title', 'Görsel Mod: ' + VIZ_STYLE_NAMES[currentVizStyle] + ' (Değiştirmek için dokunun)');
+                        var badge = document.getElementById('vizModeBadge');
+                        if (badge) badge.textContent = VIZ_STYLE_NAMES[currentVizStyle];
+                        if (currentVizStyle === 4) {
+                            drawRingVisualizer([], 0);
+                        }
+                    }
+
+                    window.cycleVisualizerStyle = function() {
+                        currentVizStyle = (currentVizStyle + 1) % 5;
+                        try { localStorage.setItem('senseys_music_viz_style', String(currentVizStyle)); } catch (e) {}
+                        applyVizStyleUi();
+                    };
+
+                    function drawRingVisualizer(lv, bassPulse) {
+                        var canvas = document.getElementById('ringVizCanvas');
+                        if (!canvas) return;
+                        var rect = canvas.getBoundingClientRect();
+                        var w = Math.max(120, Math.floor(rect.width));
+                        var h = Math.max(76, Math.floor(rect.height));
+                        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+                        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+                            canvas.width = Math.floor(w * dpr);
+                            canvas.height = Math.floor(h * dpr);
+                        }
+                        var ctx = canvas.getContext('2d');
+                        if (!ctx) return;
+                        ctx.save();
+                        ctx.scale(dpr, dpr);
+                        ctx.clearRect(0, 0, w, h);
+
+                        var cx = w / 2;
+                        var cy = h / 2;
+                        var minDim = Math.min(w, h);
+                        var pulse = Math.max(0, Math.min(1, Number(bassPulse) || 0));
+                        var baseRadius = minDim * 0.25 + pulse * (minDim * 0.055);
+                        var maxRayLen = Math.max(10, (minDim * 0.47) - baseRadius);
+
+                        if (pState && pState.isPlaying) {
+                            ringPhaseAngle = (ringPhaseAngle + 0.012 + pulse * 0.025) % (Math.PI * 2);
+                        }
+
+                        // İç bas nabız halesi
+                        var innerGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, baseRadius * 1.15);
+                        innerGrad.addColorStop(0, 'rgba(0, 229, 255, ' + (0.14 + pulse * 0.32).toFixed(2) + ')');
+                        innerGrad.addColorStop(0.65, 'rgba(124, 58, 237, ' + (0.12 + pulse * 0.24).toFixed(2) + ')');
+                        innerGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                        ctx.fillStyle = innerGrad;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, baseRadius * 1.15, 0, Math.PI * 2);
+                        ctx.fill();
+
+                        // 48 simetrik radyal frekans ışını (24 sol + 24 sağ)
+                        var rays = 48;
+                        var halfRays = rays / 2;
+                        var bandsLen = (lv && lv.length > 0) ? lv.length : 24;
+                        ctx.lineCap = 'round';
+                        ctx.lineWidth = Math.max(2, minDim * 0.026);
+
+                        for (var r = 0; r < rays; r++) {
+                            var symIdx = (r < halfRays) ? r : (rays - 1 - r);
+                            var bandIdx = Math.min(bandsLen - 1, Math.floor(symIdx * bandsLen / halfRays));
+                            var amp = (lv && lv.length > 0) ? (lv[bandIdx] || 0) : 0.05;
+                            var len = 3 + amp * maxRayLen;
+                            var angle = (r / rays) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle;
+                            var x1 = cx + Math.cos(angle) * baseRadius;
+                            var y1 = cy + Math.sin(angle) * baseRadius;
+                            var x2 = cx + Math.cos(angle) * (baseRadius + len);
+                            var y2 = cy + Math.sin(angle) * (baseRadius + len);
+
+                            var hue = (185 + (symIdx / halfRays) * 155 + pulse * 25) % 360;
+                            var light = 56 + amp * 16;
+                            ctx.strokeStyle = 'hsl(' + Math.round(hue) + ', 95%, ' + Math.round(light) + '%)';
+                            ctx.beginPath();
+                            ctx.moveTo(x1, y1);
+                            ctx.lineTo(x2, y2);
+                            ctx.stroke();
+                        }
+
+                        // Ana neon çember
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, baseRadius, 0, Math.PI * 2);
+                        ctx.lineWidth = 2 + pulse * 1.6;
+                        ctx.strokeStyle = 'rgba(196, 181, 253, ' + (0.6 + pulse * 0.4).toFixed(2) + ')';
+                        ctx.stroke();
+
+                        ctx.restore();
+                    }
+
+                    window.__onLocalMusicSpectrum = function(levels, bassPulse) {
+                        try {
+                            var rVis = document.getElementById('rhythmVis');
+                            if (!rVis) return;
+                            rVis.classList.toggle('playing', !!pState.isPlaying);
+                            var lv = (Array.isArray(levels) && levels.length > 0) ? levels : [];
+
+                            if (currentVizStyle === 4) {
+                                drawRingVisualizer(lv, bassPulse || 0);
+                                return;
+                            }
+
+                            if (!cachedRbars || cachedRbars.length === 0) {
+                                cachedRbars = rVis.querySelectorAll('.rbar');
+                            }
+                            var bars = cachedRbars;
+                            if (!bars || bars.length === 0) return;
+                            var numBars = bars.length;
+                            var center = (numBars - 1) / 2;
+
+                            for (var i = 0; i < numBars; i++) {
+                                var val = 0;
+                                if (lv.length > 0) {
+                                    if (currentVizStyle === 1) {
+                                        // Kusursuz simetrik Merkez Dalga: ortada baslar, dışa doğru tizler
+                                        var normDist = Math.abs(i - center) / center;
+                                        var mappedIdx = Math.min(lv.length - 1, Math.floor(normDist * (lv.length - 1)));
+                                        val = lv[mappedIdx] || 0;
+                                    } else {
+                                        // Tüm 24 bandı birebir kullan
+                                        var idx = Math.min(lv.length - 1, Math.floor(i * lv.length / numBars));
+                                        val = lv[idx] || 0;
+                                    }
+                                }
+                                var mult = (currentVizStyle === 3) ? 0.96 : 0.94;
+                                var scale = Math.min(1.0, 0.05 + val * mult).toFixed(3);
+                                bars[i].style.transform = 'scaleY(' + scale + ')';
+                            }
+                        } catch (e) {}
+                    };
+                    applyVizStyleUi();
+
+                    window.__onTrackDurationsResolved = function(rawMapJson) {
+                        try {
+                            var mapObj = typeof rawMapJson === 'string' ? JSON.parse(rawMapJson) : rawMapJson;
+                            if (!mapObj) return;
+                            var needsReRender = false;
+                            for (var i = 0; i < tracks.length; i++) {
+                                var tid = tracks[i].id;
+                                var val = mapObj[tid];
+                                if (!val) continue;
+                                if (typeof val === 'number' && val > 0) {
+                                    tracks[i].durMs = val;
+                                    var el = document.getElementById('dur_' + tid);
+                                    if (el) el.textContent = fmtTime(val);
+                                } else if (typeof val === 'object') {
+                                    if (val.durMs && val.durMs > 0) {
+                                        tracks[i].durMs = val.durMs;
+                                        var el = document.getElementById('dur_' + tid);
+                                        if (el) el.textContent = fmtTime(val.durMs);
+                                    }
+                                    if (val.title && val.title !== tracks[i].title) {
+                                        tracks[i].title = val.title;
+                                        needsReRender = true;
+                                    }
+                                    if (val.artist && val.artist !== tracks[i].artist) {
+                                        tracks[i].artist = val.artist;
+                                        needsReRender = true;
+                                    }
+                                    if (val.album && val.album !== tracks[i].album) {
+                                        tracks[i].album = val.album;
+                                        needsReRender = true;
+                                    }
+                                }
+                            }
+                            if (needsReRender) {
+                                try {
+                                    tracks.sort(function(a, b) {
+                                        return String(a.title || '').localeCompare(String(b.title || ''), 'tr');
+                                    });
+                                } catch (sortErr) {}
+                                renderList(false);
+                                if (pState && pState.currentTrack) {
+                                    var cur = tracks.find(function(t) { return t.id === pState.currentTrack.id; });
+                                    if (cur) {
+                                        pState.currentTrack.title = cur.title;
+                                        pState.currentTrack.artist = cur.artist;
+                                        pState.currentTrack.album = cur.album;
+                                        updatePlayerUi(true);
+                                    }
+                                }
+                            }
+                        } catch (e) {}
+                    };
+
+                    (function initMusicHub() {
+                        var slider = document.getElementById('seekSlider');
+                        slider.addEventListener('pointerdown', function() { isUserSeeking = true; });
+                        slider.addEventListener('touchstart', function() { isUserSeeking = true; }, {passive: true});
+                        slider.addEventListener('input', function() {
+                            if (pState.durMs > 0) {
+                                var target = Math.round((slider.value / 1000) * pState.durMs);
+                                document.getElementById('curTimeText').textContent = fmtTime(target);
+                            }
+                        });
+                        function commitSeek() {
+                            if (!isUserSeeking) return;
+                            isUserSeeking = false;
+                            if (pState.durMs > 0 && window.SenseysMusicBridge) {
+                                var targetMs = Math.round((slider.value / 1000) * pState.durMs);
+                                window.SenseysMusicBridge.seekToAction(targetMs);
+                            }
+                        }
+                        slider.addEventListener('change', commitSeek);
+                        slider.addEventListener('pointerup', commitSeek);
+                        slider.addEventListener('touchend', commitSeek);
+
+                        var sInp = document.getElementById('musicSearchInput');
+                        sInp.addEventListener('focus', function() { window.__senseysLastInput = sInp; });
+                        sInp.addEventListener('input', function() { renderList(false); });
+
+                        window.addEventListener('resize', function() {
+                            updatePlayerUi(true);
+                            if (pState.currentTrack) {
+                                var activeCell = document.getElementById('activeSongTitleCell');
+                                if (activeCell) applySmartMarquee(activeCell, pState.currentTrack.title || '');
+                            }
+                        });
+
+                        if (window.SenseysMusicBridge) {
+                            window.SenseysMusicBridge.loadLibraryAsync(false);
+                        }
+                    })();
+                </script>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
     fun onResume() {
         val ctx = rootView.context
         if (!isMirrorModeActive) {
@@ -6093,18 +13288,14 @@ class BrowserController(
     fun onDestroy() {
         val ctx = rootView.context
         stopNativeVoiceSearch()
-        try {
-            ttsEngine?.stop()
-            ttsEngine?.shutdown()
-            ttsEngine = null
-            isTtsReady = false
-        } catch (_: Exception) {
-        }
         RadioPlayerEngine.stop(ctx)
+        LocalMusicPlayerManager.stop(ctx)
         AndroidAutoManager.setMediaSessionCallbackListener(null)
         AndroidAutoManager.releaseDrivingMediaSession(ctx)
         mainHandler.removeCallbacks(keepAliveRunnable)
         AndroidAutoManager.removeStateListener(androidAutoStateListener)
+        PhoneAppsManager.removeMirrorSessionListener(mirrorAppSessionListener)
+        PhoneAppsManager.onMirrorViewClosed(ctx)
         ScreenMirrorService.setFrameListener(null)
         ScreenMirrorService.removeStateListener(projectionStateListener)
         ScreenMirrorService.stopCarReceiver()

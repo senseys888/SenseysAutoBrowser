@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Senseys-Auto</string>
+    <string name="accessibility_phone_control_desc">Araç ekranından yansıtılan telefon uygulamalarına dokunma, kaydırma ve geri tuşu komutlarını iletir.</string>
 </resources>

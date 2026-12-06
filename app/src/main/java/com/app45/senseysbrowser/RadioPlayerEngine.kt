@@ -431,6 +431,9 @@ object RadioPlayerEngine {
 
     fun playStation(context: Context, station: RadioStation) {
         val appCtx = context.applicationContext
+        if (LocalMusicPlayerManager.isMusicSessionActive() || LocalMusicPlayerManager.isCurrentlyPlaying()) {
+            LocalMusicPlayerManager.stop(appCtx)
+        }
         val existingIdx = stationList.indexOfFirst { it.id == station.id }
         if (existingIdx == -1) {
             stationList.add(0, station)
@@ -462,6 +465,9 @@ object RadioPlayerEngine {
 
     fun resume(context: Context) {
         val appCtx = context.applicationContext
+        if (LocalMusicPlayerManager.isMusicSessionActive() || LocalMusicPlayerManager.isCurrentlyPlaying()) {
+            LocalMusicPlayerManager.stop(appCtx)
+        }
         ensureInitializedFromPrefs(appCtx)
         val st = currentStation ?: stationList.firstOrNull() ?: buildDefaultStations().first()
         currentStation = st
