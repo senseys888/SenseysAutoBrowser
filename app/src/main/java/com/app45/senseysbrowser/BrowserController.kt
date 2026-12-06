@@ -510,6 +510,8 @@ class BrowserController(
     private var customVideoView: View? = null
     private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
     private var isUiFullscreen: Boolean = false
+    @Volatile
+    private var isMusicPlayerFullscreenExpanded: Boolean = false
     private var isAutoYoutubeFullscreen: Boolean = false
     private var isShiftEnabled: Boolean = false
     private var isMirrorModeActive: Boolean = false
@@ -643,6 +645,11 @@ class BrowserController(
             controller.mainHandler.post {
                 (controller.rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(enabled)
             }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun setMusicPlayerFullscreen(expanded: Boolean) {
+            controller.onMusicPlayerFullscreenChanged(expanded)
         }
     }
 
@@ -3163,7 +3170,15 @@ class BrowserController(
         loadHomeDashboard(openCustomize = openCustomize)
     }
 
+    fun onMusicPlayerFullscreenChanged(expanded: Boolean) {
+        isMusicPlayerFullscreenExpanded = expanded
+        mainHandler.post {
+            (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(expanded)
+        }
+    }
+
     fun loadHomeDashboard(openCustomize: Boolean = false) {
+        isMusicPlayerFullscreenExpanded = false
         LocalMusicPlayerManager.setMusicHubVisible(false)
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
@@ -3355,6 +3370,7 @@ class BrowserController(
     }
 
     fun loadLocalMusicHub() {
+        isMusicPlayerFullscreenExpanded = false
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
@@ -3542,6 +3558,15 @@ class BrowserController(
             return true
         }
         val currentUrl = webView.url.orEmpty()
+        if (currentUrl.startsWith(MUSIC_BASE_URL) && isMusicPlayerFullscreenExpanded) {
+            isMusicPlayerFullscreenExpanded = false
+            (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(false)
+            webView.evaluateJavascript(
+                "if(typeof window.__exitMusicPlayerFullscreen==='function'){window.__exitMusicPlayerFullscreen();}",
+                null
+            )
+            return true
+        }
         if (isRadioUrl(currentUrl) || currentUrl.startsWith(MUSIC_BASE_URL)) {
             loadHomeDashboard()
             return true
@@ -5239,7 +5264,7 @@ class BrowserController(
         val initialCustomizeFlag = if (openCustomize) "true" else "false"
         val (verName, verCode) = try {
             val pInfo = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            val vName = pInfo.versionName ?: "1.30.0"
+            val vName = pInfo.versionName ?: "1.31.0"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -5248,7 +5273,7 @@ class BrowserController(
             }
             vName to vCode
         } catch (_: Exception) {
-            "1.30.0" to 31L
+            "1.31.0" to 32L
         }
         return """
             <!DOCTYPE html>
@@ -11706,48 +11731,82 @@ class BrowserController(
                         overflow: hidden;
                     }
 
-                    /* Sol Taraf: Player Kartı */
+                    /* Sol Taraf: Player Kartı (Spotify Tarzı Tam Kapak Arka Plan + Şeffaf Kontroller) */
                     .player-pane {
-                        width: clamp(232px, 36vw, 350px);
+                        position: relative;
+                        isolation: isolate;
+                        width: clamp(250px, 38vw, 380px);
                         flex-shrink: 0;
                         min-width: 0;
                         height: 100%;
                         min-height: 0;
-                        background: linear-gradient(180deg, rgba(30, 27, 75, 0.9) 0%, rgba(15, 23, 42, 0.95) 100%);
+                        background: linear-gradient(180deg, rgba(30, 27, 75, 0.92) 0%, rgba(15, 23, 42, 0.96) 100%);
                         border: 1px solid rgba(167, 139, 250, 0.28);
                         border-radius: 16px;
-                        padding: clamp(10px, 2.2vh, 16px) 14px;
+                        padding: clamp(9px, 1.8vh, 14px) 13px;
                         display: flex;
                         flex-direction: column;
                         justify-content: space-between;
-                        gap: clamp(6px, 1.4vh, 12px);
+                        gap: clamp(4px, 1vh, 8px);
                         overflow: hidden;
+                        touch-action: manipulation;
+                    }
+                    .player-bg-art {
+                        position: absolute;
+                        inset: 0;
+                        z-index: 0;
+                        pointer-events: none;
+                        opacity: 0;
+                        transition: opacity 0.35s ease;
+                        overflow: hidden;
+                        border-radius: inherit;
+                    }
+                    .player-pane.has-cover-art .player-bg-art {
+                        opacity: 1;
+                    }
+                    .player-bg-art img {
+                        width: 100%;
+                        height: 100%;
+                        object-fit: cover;
+                        object-position: center;
+                        display: block;
+                    }
+                    .player-bg-scrim {
+                        position: absolute;
+                        inset: 0;
+                        background: linear-gradient(
+                            180deg,
+                            rgba(6, 9, 20, 0.56) 0%,
+                            rgba(6, 9, 20, 0.14) 44%,
+                            rgba(6, 9, 20, 0.78) 100%
+                        );
                     }
                     .art-row {
+                        position: relative;
+                        z-index: 2;
                         display: flex;
                         align-items: center;
-                        gap: 12px;
+                        gap: 10px;
                         width: 100%;
                         min-width: 0;
+                        flex-shrink: 0;
                     }
                     .art-box {
-                        width: clamp(52px, 14vh, 72px);
-                        height: clamp(52px, 14vh, 72px);
-                        border-radius: 16px;
+                        width: clamp(46px, 12vh, 62px);
+                        height: clamp(46px, 12vh, 62px);
+                        border-radius: 14px;
                         background: linear-gradient(135deg, #6d28d9 0%, #1e40af 100%);
                         border: 1px solid rgba(255, 255, 255, 0.18);
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        font-size: clamp(24px, 5.5vh, 32px);
+                        font-size: clamp(22px, 5vh, 28px);
                         overflow: hidden;
                         flex-shrink: 0;
                         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
                     }
-                    .art-box img {
-                        width: 100%;
-                        height: 100%;
-                        object-fit: cover;
+                    .player-pane.has-cover-art .art-box {
+                        display: none;
                     }
                     .now-meta {
                         flex: 1;
@@ -11755,7 +11814,7 @@ class BrowserController(
                         display: flex;
                         flex-direction: column;
                         justify-content: center;
-                        gap: 4px;
+                        gap: 3px;
                         overflow: hidden;
                     }
                     .now-title-viewport {
@@ -11767,116 +11826,81 @@ class BrowserController(
                         font-weight: 800;
                         color: #ffffff;
                         line-height: 1.25;
+                        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
                     }
                     .now-artist {
-                        font-size: 13px;
+                        font-size: 12.5px;
                         font-weight: 700;
-                        color: #c4b5fd;
+                        color: #ddd6fe;
                         white-space: nowrap;
                         overflow: hidden;
                         text-overflow: ellipsis;
+                        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+                    }
+                    .player-fs-btn {
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 9px;
+                        border: 1px solid rgba(255, 255, 255, 0.22);
+                        background: rgba(15, 23, 42, 0.42);
+                        backdrop-filter: blur(8px);
+                        -webkit-backdrop-filter: blur(8px);
+                        color: #f8fafc;
+                        font-size: 14px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                    }
+                    .player-fs-btn:active {
+                        transform: scale(0.92);
                     }
 
-                    /* Müzik Ritim Görselleştirici (Visual Rhythm - 5 Görsel Modlu + Halka Modu) */
+                    /* Müzik Ritim Görselleştirici: Yalnızca Büyütülmüş Çok Modlu Halka (Ring) */
                     .rhythm-visualizer {
                         position: relative;
+                        z-index: 2;
                         width: 100%;
-                        height: clamp(44px, 13vh, 62px);
+                        flex: 1;
+                        min-height: clamp(118px, 34vh, 225px);
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        padding: 4px 6px;
-                        margin-top: 2px;
-                        margin-bottom: 2px;
+                        padding: 2px;
+                        margin: 0;
                         cursor: pointer;
-                        border-radius: 11px;
-                        background: rgba(10, 14, 28, 0.42);
-                        border: 1px solid rgba(167, 139, 250, 0.16);
-                        transition: height 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+                        border-radius: 14px;
+                        background: radial-gradient(circle at center, rgba(124, 58, 237, 0.14) 0%, rgba(10, 14, 28, 0) 72%);
+                        border: none;
                         overflow: hidden;
+                        touch-action: manipulation;
                     }
-                    .rhythm-visualizer.viz-style-4 {
-                        height: clamp(82px, 23vh, 122px);
-                        padding: 3px;
-                        background: radial-gradient(circle at center, rgba(124, 58, 237, 0.18) 0%, rgba(10, 14, 28, 0.52) 75%);
-                    }
-                    .rhythm-visualizer:active {
-                        background: rgba(255, 255, 255, 0.08);
-                        border-color: rgba(196, 181, 253, 0.45);
-                    }
-                    .rhythm-bars-wrap {
-                        width: 100%;
-                        height: 100%;
-                        display: flex;
-                        align-items: flex-end;
-                        justify-content: space-between;
-                        gap: 2.5px;
-                    }
-                    .rhythm-visualizer.viz-style-4 .rhythm-bars-wrap {
-                        display: none;
+                    .player-pane.has-cover-art .rhythm-visualizer {
+                        background: transparent;
                     }
                     .ring-viz-canvas {
-                        display: none;
+                        display: block;
                         width: 100%;
                         height: 100%;
-                    }
-                    .rhythm-visualizer.viz-style-4 .ring-viz-canvas {
-                        display: block;
+                        pointer-events: none;
                     }
                     .viz-mode-badge {
                         position: absolute;
-                        top: 3px;
+                        bottom: 4px;
                         right: 6px;
-                        font-size: 9px;
+                        font-size: 9.5px;
                         font-weight: 800;
-                        color: rgba(226, 232, 240, 0.72);
-                        background: rgba(15, 23, 42, 0.58);
-                        padding: 1px 6px;
+                        color: rgba(241, 245, 249, 0.88);
+                        background: rgba(15, 23, 42, 0.48);
+                        backdrop-filter: blur(6px);
+                        -webkit-backdrop-filter: blur(6px);
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        padding: 2px 7px;
                         border-radius: 999px;
                         pointer-events: none;
                         letter-spacing: 0.2px;
-                    }
-
-                    /* Mod 0: Klasik Neon Çubuklar */
-                    .rhythm-visualizer.viz-style-0 .rbar {
-                        background: linear-gradient(180deg, #e879f9 0%, #38bdf8 50%, #6366f1 100%);
-                        box-shadow: 0 0 7px rgba(192, 132, 252, 0.5);
-                        border-radius: 4px;
-                    }
-
-                    /* Mod 1: Merkez Dalga (Simetrik Center Peak) */
-                    .rhythm-visualizer.viz-style-1 .rbar {
-                        background: linear-gradient(180deg, #00e5ff 0%, #7c3aed 55%, #ec4899 100%);
-                        box-shadow: 0 0 8px rgba(0, 229, 255, 0.55);
-                        border-radius: 5px;
-                    }
-
-                    /* Mod 2: Nokta & Işık Nabzı (Glowing Dots) */
-                    .rhythm-visualizer.viz-style-2 .rbar {
-                        background: radial-gradient(circle, #69f0ae 0%, #00b0ff 65%, #651fff 100%);
-                        box-shadow: 0 -2px 10px rgba(105, 240, 174, 0.85);
-                        border-radius: 50px;
-                    }
-
-                    /* Mod 3: Cyberpunk Pulsar (Alev & Gece Işığı) */
-                    .rhythm-visualizer.viz-style-3 .rbar {
-                        background: linear-gradient(180deg, #ff007f 0%, #ffeb3b 45%, #00f3ff 100%);
-                        box-shadow: 0 0 11px rgba(255, 0, 127, 0.75);
-                        border-radius: 3px;
-                    }
-
-                    .rbar {
-                        flex: 1;
-                        height: 100%;
-                        min-height: 3px;
-                        transform-origin: bottom;
-                        transform: scaleY(0.06);
-                        transition: transform 35ms linear, opacity 0.2s ease;
-                        will-change: transform;
-                        opacity: 0.35;
-                    }
-                    .rhythm-visualizer.playing .rbar {
-                        opacity: 1;
                     }
 
                     /* Kayan Yazı (Marquee) Animasyonu */
@@ -11904,14 +11928,20 @@ class BrowserController(
                         100% { transform: translateX(-50%); }
                     }
 
-                    .seek-wrap {
+                    .player-controls-overlay {
+                        position: relative;
+                        z-index: 2;
                         width: 100%;
                         min-width: 0;
                         display: flex;
                         flex-direction: column;
-                        gap: 2px;
-                        margin-top: -2px;
+                        gap: 6px;
+                        flex-shrink: 0;
                     }
+                    .seek-wrap {
+                        width: 100%;
+                        min-width: 0;
+                        display: flex;
                         flex-direction: column;
                         gap: 3px;
                     }
@@ -11919,7 +11949,7 @@ class BrowserController(
                         width: 100%;
                         min-width: 0;
                         height: 6px;
-                        accent-color: #a855f7;
+                        accent-color: #c084fc;
                         cursor: pointer;
                     }
                     .time-row {
@@ -11927,8 +11957,9 @@ class BrowserController(
                         justify-content: space-between;
                         font-size: 11px;
                         font-weight: 700;
-                        color: #cbd5e1;
+                        color: #e2e8f0;
                         font-variant-numeric: tabular-nums;
+                        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
                     }
                     .transport-row {
                         width: 100%;
@@ -11940,11 +11971,13 @@ class BrowserController(
                     }
                     .ctrl-btn {
                         flex: 1;
-                        max-width: 48px;
-                        height: clamp(36px, 9.5vh, 46px);
+                        max-width: 50px;
+                        height: clamp(36px, 9.2vh, 46px);
                         border-radius: 12px;
-                        border: 1px solid rgba(255, 255, 255, 0.14);
-                        background: rgba(255, 255, 255, 0.07);
+                        border: 1px solid rgba(255, 255, 255, 0.22);
+                        background: rgba(15, 23, 42, 0.42);
+                        backdrop-filter: blur(8px);
+                        -webkit-backdrop-filter: blur(8px);
                         color: #f8fafc;
                         font-size: 16px;
                         font-weight: 800;
@@ -11958,19 +11991,19 @@ class BrowserController(
                         transform: scale(0.94);
                     }
                     .ctrl-btn.active {
-                        background: rgba(168, 85, 247, 0.34);
-                        border-color: #c084fc;
+                        background: rgba(168, 85, 247, 0.46);
+                        border-color: #d8b4fe;
                         color: #ffffff;
                     }
                     .ctrl-play {
                         flex: 1.3;
-                        max-width: 62px;
-                        height: clamp(40px, 10.5vh, 52px);
+                        max-width: 64px;
+                        height: clamp(40px, 10.2vh, 52px);
                         border-radius: 14px;
-                        background: linear-gradient(135deg, #9333ea 0%, #2563eb 100%);
-                        border-color: rgba(216, 180, 254, 0.65);
+                        background: linear-gradient(135deg, rgba(147, 51, 234, 0.86) 0%, rgba(37, 99, 235, 0.86) 100%);
+                        border-color: rgba(216, 180, 254, 0.72);
                         font-size: 20px;
-                        box-shadow: 0 5px 15px rgba(147, 51, 234, 0.45);
+                        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.45);
                     }
                     .sub-actions {
                         width: 100%;
@@ -12238,12 +12271,17 @@ class BrowserController(
                             height: auto;
                             flex-shrink: 0;
                             padding: 10px 12px;
-                            gap: 7px;
+                            gap: 6px;
+                        }
+                        .rhythm-visualizer {
+                            flex: none;
+                            height: clamp(134px, 26vh, 192px);
+                            min-height: 134px;
                         }
                         .art-box {
-                            width: 52px;
-                            height: 52px;
-                            font-size: 24px;
+                            width: 48px;
+                            height: 48px;
+                            font-size: 22px;
                         }
                         .now-title-viewport {
                             font-size: 15px;
@@ -12262,6 +12300,73 @@ class BrowserController(
                         .hide-xs {
                             display: none !important;
                         }
+                    }
+
+                    /* Çift Dokunuşla Tam Ekran Player + Orantılı Büyüyen Halka Visualizer */
+                    .shell.player-fullscreen-active {
+                        padding: 0 !important;
+                        gap: 0 !important;
+                    }
+                    .shell.player-fullscreen-active .music-topbar,
+                    .shell.player-fullscreen-active .playlist-pane {
+                        display: none !important;
+                    }
+                    .shell.player-fullscreen-active .music-body {
+                        width: 100%;
+                        height: 100%;
+                        gap: 0;
+                    }
+                    .shell.player-fullscreen-active .player-pane {
+                        position: fixed;
+                        inset: 0;
+                        z-index: 600;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        max-width: 100vw !important;
+                        border-radius: 0 !important;
+                        border: none !important;
+                        padding: clamp(14px, 3.2vh, 28px) clamp(16px, 4.5vw, 44px) !important;
+                        gap: clamp(8px, 1.8vh, 14px) !important;
+                    }
+                    .shell.player-fullscreen-active .art-row,
+                    .shell.player-fullscreen-active .player-controls-overlay {
+                        max-width: min(94vw, 680px);
+                        margin-left: auto;
+                        margin-right: auto;
+                    }
+                    .shell.player-fullscreen-active .now-title-viewport {
+                        font-size: clamp(18px, 3.8vh, 25px) !important;
+                    }
+                    .shell.player-fullscreen-active .now-artist {
+                        font-size: clamp(13.5px, 2.5vh, 16px) !important;
+                    }
+                    .shell.player-fullscreen-active .player-fs-btn {
+                        width: auto;
+                        padding: 0 11px;
+                        height: 34px;
+                        font-size: 12.5px;
+                    }
+                    .shell.player-fullscreen-active .rhythm-visualizer {
+                        flex: 1 !important;
+                        width: 100% !important;
+                        height: auto !important;
+                        min-height: 0 !important;
+                    }
+                    .shell.player-fullscreen-active .viz-mode-badge {
+                        bottom: 8px;
+                        right: 12px;
+                        font-size: 11px;
+                        padding: 3px 10px;
+                    }
+                    .shell.player-fullscreen-active .ctrl-btn {
+                        max-width: 72px;
+                        height: clamp(44px, 9.5vh, 54px);
+                        font-size: 18px;
+                    }
+                    .shell.player-fullscreen-active .ctrl-play {
+                        max-width: 90px;
+                        height: clamp(48px, 10.5vh, 60px);
+                        font-size: 23px;
                     }
 
                     /* Ana Ekran Tıklandığında Büyük Ortalanmış EVET / HAYIR Penceresi */
@@ -12382,7 +12487,7 @@ class BrowserController(
                 </style>
             </head>
             <body>
-                <div class="shell">
+                <div id="musicShell" class="shell">
                     <!-- TEK SIRA ÜST MENÜ -->
                     <div class="music-topbar">
                         <div class="top-left">
@@ -12406,43 +12511,43 @@ class BrowserController(
 
                     <div class="music-body">
                         <!-- SOL TARAF (DİK EKRANDA ÜST): PLAYER -->
-                        <div class="player-pane">
+                        <div id="playerPane" class="player-pane">
+                            <div id="playerBgArt" class="player-bg-art">
+                                <img id="playerBgArtImg" alt="" />
+                                <div class="player-bg-scrim"></div>
+                            </div>
+
                             <div class="art-row">
                                 <div id="artBox" class="art-box">🎵</div>
                                 <div class="now-meta">
                                     <div id="nowTitleViewport" class="now-title-viewport">Şarkı Seçin</div>
                                     <div id="nowArtist" class="now-artist">Telefondaki Müzikler</div>
                                 </div>
+                                <button id="btnPlayerExpand" type="button" class="player-fs-btn" onclick="onExpandBtnClick(event)" title="Tam Ekran (Çift Dokunuş)">⛶</button>
                             </div>
 
-                            <!-- MÜZİK RİTİM GÖRSELLEŞTİRİCİ (24 BANT + HALKA MODU) -->
-                            <div id="rhythmVis" class="rhythm-visualizer viz-style-4" onclick="cycleVisualizerStyle()" title="Görsel Modu Değiştirmek İçin Dokunun">
-                                <span id="vizModeBadge" class="viz-mode-badge">🌀 Halka</span>
-                                <div id="rhythmBarsWrap" class="rhythm-bars-wrap">
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                    <div class="rbar"></div><div class="rbar"></div><div class="rbar"></div><div class="rbar"></div>
-                                </div>
+                            <!-- MÜZİK RİTİM GÖRSELLEŞTİRİCİ (YALNIZCA HALKA ANİMASYONLARI: TEK TIK MOD, ÇİFT TIK TAM EKRAN) -->
+                            <div id="rhythmVis" class="rhythm-visualizer" title="Tek dokunuş: Halka animasyonu değiştir • Çift dokunuş: Tam ekran">
                                 <canvas id="ringVizCanvas" class="ring-viz-canvas"></canvas>
+                                <span id="vizModeBadge" class="viz-mode-badge">🌀 Klasik Halka</span>
                             </div>
 
-                            <div class="seek-wrap">
-                                <input id="seekSlider" type="range" class="seek-slider" min="0" max="1000" value="0" />
-                                <div class="time-row">
-                                    <span id="curTimeText">00:00</span>
-                                    <span id="durTimeText">00:00</span>
+                            <div class="player-controls-overlay">
+                                <div class="seek-wrap">
+                                    <input id="seekSlider" type="range" class="seek-slider" min="0" max="1000" value="0" />
+                                    <div class="time-row">
+                                        <span id="curTimeText">00:00</span>
+                                        <span id="durTimeText">00:00</span>
+                                    </div>
                                 </div>
-                            </div>
 
-                            <div class="transport-row">
-                                <button id="btnShuffle" type="button" class="ctrl-btn" onclick="toggleShuffle()" title="Karışık Çal">🔀</button>
-                                <button type="button" class="ctrl-btn" onclick="prevTrack()">⏮</button>
-                                <button id="btnPlayPause" type="button" class="ctrl-btn ctrl-play" onclick="togglePlayPause()">▶</button>
-                                <button type="button" class="ctrl-btn" onclick="nextTrack()">⏭</button>
-                                <button id="btnRepeat" type="button" class="ctrl-btn active" onclick="cycleRepeat()" title="Tekrar Modu">🔁</button>
+                                <div class="transport-row">
+                                    <button id="btnShuffle" type="button" class="ctrl-btn" onclick="toggleShuffle()" title="Karışık Çal">🔀</button>
+                                    <button type="button" class="ctrl-btn" onclick="prevTrack()">⏮</button>
+                                    <button id="btnPlayPause" type="button" class="ctrl-btn ctrl-play" onclick="togglePlayPause()">▶</button>
+                                    <button type="button" class="ctrl-btn" onclick="nextTrack()">⏭</button>
+                                    <button id="btnRepeat" type="button" class="ctrl-btn active" onclick="cycleRepeat()" title="Tekrar Modu">🔁</button>
+                                </div>
                             </div>
                         </div>
 
@@ -12518,8 +12623,62 @@ class BrowserController(
                     var lastRenderedTrackId = '';
                     var lastNowPlayingTitle = null;
                     var lastArtTrackId = '';
+                    var pendingArtCheckId = '';
+                    var currentTrackHasArt = false;
+                    var isPlayerFullscreen = false;
                     var isUserSeeking = false;
                     var pendingHomeCustomize = false;
+
+                    function syncPlayerCoverArt(tr) {
+                        var pane = document.getElementById('playerPane');
+                        var bgImg = document.getElementById('playerBgArtImg');
+                        var artBox = document.getElementById('artBox');
+                        if (!pane || !bgImg || !artBox) return;
+
+                        if (!tr || !tr.art) {
+                            lastArtTrackId = '';
+                            pendingArtCheckId = '';
+                            currentTrackHasArt = false;
+                            pane.classList.remove('has-cover-art');
+                            bgImg.removeAttribute('src');
+                            artBox.textContent = (pState && pState.isPlaying) ? '🎶' : '🎵';
+                            return;
+                        }
+
+                        if (lastArtTrackId === tr.id) {
+                            if (!currentTrackHasArt) {
+                                artBox.textContent = (pState && pState.isPlaying) ? '🎶' : '🎵';
+                            }
+                            return;
+                        }
+
+                        lastArtTrackId = tr.id;
+                        pendingArtCheckId = tr.id;
+                        var checkId = tr.id;
+                        var checkUrl = tr.art;
+                        var probe = new Image();
+                        probe.onload = function() {
+                            if (pendingArtCheckId !== checkId) return;
+                            if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+                                currentTrackHasArt = true;
+                                bgImg.src = checkUrl;
+                                pane.classList.add('has-cover-art');
+                            } else {
+                                currentTrackHasArt = false;
+                                pane.classList.remove('has-cover-art');
+                                bgImg.removeAttribute('src');
+                                artBox.textContent = (pState && pState.isPlaying) ? '🎶' : '🎵';
+                            }
+                        };
+                        probe.onerror = function() {
+                            if (pendingArtCheckId !== checkId) return;
+                            currentTrackHasArt = false;
+                            pane.classList.remove('has-cover-art');
+                            bgImg.removeAttribute('src');
+                            artBox.textContent = (pState && pState.isPlaying) ? '🎶' : '🎵';
+                        };
+                        probe.src = checkUrl;
+                    }
 
                     window.__promptStopMusicBeforeHome = function(openCustomize) {
                         pendingHomeCustomize = !!openCustomize;
@@ -12635,19 +12794,12 @@ class BrowserController(
                             if (artistEl) artistEl.textContent = tr.artist || '';
                             var folderEl = document.getElementById('nowFolder');
                             if (folderEl) folderEl.textContent = '📂 ' + (tr.folderName || 'Müzik');
-                            if (tr.art) {
-                                if (lastArtTrackId !== tr.id) {
-                                    lastArtTrackId = tr.id;
-                                    artBox.innerHTML = '<img src="' + esc(tr.art) + '" onerror="this.parentNode.textContent=\'🎵\'" />';
-                                }
-                            } else {
-                                lastArtTrackId = '';
-                                artBox.textContent = pState.isPlaying ? '🎶' : '🎵';
-                            }
+                            syncPlayerCoverArt(tr);
                             var favBtn = document.getElementById('btnFavCurrent');
                             if (favBtn) favBtn.textContent = tr.fav ? '❤️ Favoride' : '🤍 Favori';
                         } else {
                             titleVp.textContent = 'Şarkı Seçin';
+                            syncPlayerCoverArt(null);
                         }
 
                         document.getElementById('btnPlayPause').textContent = pState.isPlaying ? '⏸' : '▶';
@@ -13015,46 +13167,96 @@ class BrowserController(
                         }
                     };
 
-                    var currentVizStyle = 4;
-                    try {
-                        var savedViz = parseInt(localStorage.getItem('senseys_music_viz_style') || '4', 10);
-                        if (!isNaN(savedViz) && savedViz >= 0 && savedViz < 5) currentVizStyle = savedViz;
-                    } catch (e) {}
-                    var VIZ_STYLE_NAMES = [
-                        "📊 Neon",
-                        "🌊 Dalga",
-                        "✨ Nabız",
-                        "🔥 Pulsar",
-                        "🌀 Halka"
+                    var RING_STYLE_NAMES = [
+                        "🌀 Klasik Halka",
+                        "🪐 Çift Yörünge",
+                        "🌊 Akışkan Halo",
+                        "✨ Yıldız Halkası",
+                        "🔥 Süpernova",
+                        "💎 Prizma Vorteks"
                     ];
-                    var cachedRbars = null;
+                    var currentRingStyle = 0;
+                    try {
+                        var savedRing = parseInt(localStorage.getItem('senseys_music_ring_style') || '0', 10);
+                        if (!isNaN(savedRing) && savedRing >= 0 && savedRing < RING_STYLE_NAMES.length) {
+                            currentRingStyle = savedRing;
+                        }
+                    } catch (e) {}
                     var ringPhaseAngle = 0;
+                    var lastSpectrumLevels = [];
+                    var lastBassPulse = 0;
 
                     function applyVizStyleUi() {
                         var rVis = document.getElementById('rhythmVis');
                         if (!rVis) return;
                         var isP = !!(pState && pState.isPlaying);
-                        rVis.className = 'rhythm-visualizer viz-style-' + currentVizStyle + (isP ? ' playing' : '');
-                        rVis.setAttribute('title', 'Görsel Mod: ' + VIZ_STYLE_NAMES[currentVizStyle] + ' (Değiştirmek için dokunun)');
+                        rVis.className = 'rhythm-visualizer' + (isP ? ' playing' : '');
                         var badge = document.getElementById('vizModeBadge');
-                        if (badge) badge.textContent = VIZ_STYLE_NAMES[currentVizStyle];
-                        if (currentVizStyle === 4) {
-                            drawRingVisualizer([], 0);
-                        }
+                        if (badge) badge.textContent = RING_STYLE_NAMES[currentRingStyle];
+                        drawRingVisualizer(lastSpectrumLevels, lastBassPulse);
                     }
 
                     window.cycleVisualizerStyle = function() {
-                        currentVizStyle = (currentVizStyle + 1) % 5;
-                        try { localStorage.setItem('senseys_music_viz_style', String(currentVizStyle)); } catch (e) {}
+                        currentRingStyle = (currentRingStyle + 1) % RING_STYLE_NAMES.length;
+                        try { localStorage.setItem('senseys_music_ring_style', String(currentRingStyle)); } catch (e) {}
                         applyVizStyleUi();
                     };
+
+                    function setPlayerFullscreenState(expand) {
+                        isPlayerFullscreen = !!expand;
+                        var shellEl = document.getElementById('musicShell');
+                        if (shellEl) {
+                            shellEl.classList.toggle('player-fullscreen-active', isPlayerFullscreen);
+                        }
+                        var expBtn = document.getElementById('btnPlayerExpand');
+                        if (expBtn) {
+                            expBtn.textContent = isPlayerFullscreen ? '⤡ Küçült' : '⛶';
+                            expBtn.setAttribute('title', isPlayerFullscreen ? 'Küçült (Çift Dokunuş)' : 'Tam Ekran (Çift Dokunuş)');
+                        }
+                        try {
+                            if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.setMusicPlayerFullscreen === 'function') {
+                                window.SenseysMediaBridge.setMusicPlayerFullscreen(isPlayerFullscreen);
+                            }
+                        } catch (e) {}
+                        requestAnimationFrame(function() {
+                            drawRingVisualizer(lastSpectrumLevels, lastBassPulse);
+                            if (pState && pState.currentTrack) {
+                                var titleVp = document.getElementById('nowTitleViewport');
+                                if (titleVp) applySmartMarquee(titleVp, pState.currentTrack.title || '');
+                            }
+                        });
+                        setTimeout(function() {
+                            drawRingVisualizer(lastSpectrumLevels, lastBassPulse);
+                            if (!isPlayerFullscreen) renderList(true);
+                        }, 65);
+                    }
+
+                    window.togglePlayerFullscreen = function() {
+                        setPlayerFullscreenState(!isPlayerFullscreen);
+                    };
+
+                    window.__exitMusicPlayerFullscreen = function() {
+                        setPlayerFullscreenState(false);
+                    };
+
+                    window.onExpandBtnClick = function(ev) {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        togglePlayerFullscreen();
+                    };
+
+                    function getSymmetricBandAmp(lv, index, halfCount) {
+                        if (!lv || lv.length === 0) return 0.05;
+                        var symIdx = (index < halfCount) ? index : (halfCount * 2 - 1 - index);
+                        var bandIdx = Math.min(lv.length - 1, Math.floor(symIdx * lv.length / halfCount));
+                        return lv[bandIdx] || 0.04;
+                    }
 
                     function drawRingVisualizer(lv, bassPulse) {
                         var canvas = document.getElementById('ringVizCanvas');
                         if (!canvas) return;
                         var rect = canvas.getBoundingClientRect();
                         var w = Math.max(120, Math.floor(rect.width));
-                        var h = Math.max(76, Math.floor(rect.height));
+                        var h = Math.max(96, Math.floor(rect.height));
                         var dpr = Math.min(window.devicePixelRatio || 1, 2);
                         if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
                             canvas.width = Math.floor(w * dpr);
@@ -13070,56 +13272,233 @@ class BrowserController(
                         var cy = h / 2;
                         var minDim = Math.min(w, h);
                         var pulse = Math.max(0, Math.min(1, Number(bassPulse) || 0));
-                        var baseRadius = minDim * 0.25 + pulse * (minDim * 0.055);
-                        var maxRayLen = Math.max(10, (minDim * 0.47) - baseRadius);
+                        var baseRadius = minDim * 0.30 + pulse * (minDim * 0.048);
+                        var maxOuterRadius = minDim * 0.488;
+                        var maxRayLen = Math.max(12, maxOuterRadius - baseRadius);
 
                         if (pState && pState.isPlaying) {
-                            ringPhaseAngle = (ringPhaseAngle + 0.012 + pulse * 0.025) % (Math.PI * 2);
+                            ringPhaseAngle = (ringPhaseAngle + 0.011 + pulse * 0.024) % (Math.PI * 2);
                         }
 
-                        // İç bas nabız halesi
-                        var innerGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, baseRadius * 1.15);
-                        innerGrad.addColorStop(0, 'rgba(0, 229, 255, ' + (0.14 + pulse * 0.32).toFixed(2) + ')');
-                        innerGrad.addColorStop(0.65, 'rgba(124, 58, 237, ' + (0.12 + pulse * 0.24).toFixed(2) + ')');
-                        innerGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
-                        ctx.fillStyle = innerGrad;
-                        ctx.beginPath();
-                        ctx.arc(cx, cy, baseRadius * 1.15, 0, Math.PI * 2);
-                        ctx.fill();
-
-                        // 48 simetrik radyal frekans ışını (24 sol + 24 sağ)
-                        var rays = 48;
-                        var halfRays = rays / 2;
-                        var bandsLen = (lv && lv.length > 0) ? lv.length : 24;
-                        ctx.lineCap = 'round';
-                        ctx.lineWidth = Math.max(2, minDim * 0.026);
-
-                        for (var r = 0; r < rays; r++) {
-                            var symIdx = (r < halfRays) ? r : (rays - 1 - r);
-                            var bandIdx = Math.min(bandsLen - 1, Math.floor(symIdx * bandsLen / halfRays));
-                            var amp = (lv && lv.length > 0) ? (lv[bandIdx] || 0) : 0.05;
-                            var len = 3 + amp * maxRayLen;
-                            var angle = (r / rays) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle;
-                            var x1 = cx + Math.cos(angle) * baseRadius;
-                            var y1 = cy + Math.sin(angle) * baseRadius;
-                            var x2 = cx + Math.cos(angle) * (baseRadius + len);
-                            var y2 = cy + Math.sin(angle) * (baseRadius + len);
-
-                            var hue = (185 + (symIdx / halfRays) * 155 + pulse * 25) % 360;
-                            var light = 56 + amp * 16;
-                            ctx.strokeStyle = 'hsl(' + Math.round(hue) + ', 95%, ' + Math.round(light) + '%)';
+                        if (currentRingStyle === 0) {
+                            /* Mod 0: Klasik Neon Halka (Büyütülmüş 52 Radyal Işın) */
+                            var innerGrad0 = ctx.createRadialGradient(cx, cy, 2, cx, cy, baseRadius * 1.16);
+                            innerGrad0.addColorStop(0, 'rgba(0, 229, 255, ' + (0.16 + pulse * 0.32).toFixed(2) + ')');
+                            innerGrad0.addColorStop(0.65, 'rgba(124, 58, 237, ' + (0.14 + pulse * 0.24).toFixed(2) + ')');
+                            innerGrad0.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                            ctx.fillStyle = innerGrad0;
                             ctx.beginPath();
-                            ctx.moveTo(x1, y1);
-                            ctx.lineTo(x2, y2);
+                            ctx.arc(cx, cy, baseRadius * 1.16, 0, Math.PI * 2);
+                            ctx.fill();
+
+                            var rays0 = 52;
+                            var half0 = rays0 / 2;
+                            ctx.lineCap = 'round';
+                            ctx.lineWidth = Math.max(2.2, minDim * 0.025);
+                            for (var r0 = 0; r0 < rays0; r0++) {
+                                var amp0 = getSymmetricBandAmp(lv, r0, half0);
+                                var sym0 = (r0 < half0) ? r0 : (rays0 - 1 - r0);
+                                var len0 = (minDim * 0.018) + amp0 * maxRayLen;
+                                var ang0 = (r0 / rays0) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle;
+                                var hue0 = (185 + (sym0 / half0) * 155 + pulse * 25) % 360;
+                                ctx.strokeStyle = 'hsl(' + Math.round(hue0) + ', 96%, ' + Math.round(56 + amp0 * 18) + '%)';
+                                ctx.beginPath();
+                                ctx.moveTo(cx + Math.cos(ang0) * baseRadius, cy + Math.sin(ang0) * baseRadius);
+                                ctx.lineTo(cx + Math.cos(ang0) * (baseRadius + len0), cy + Math.sin(ang0) * (baseRadius + len0));
+                                ctx.stroke();
+                            }
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, baseRadius, 0, Math.PI * 2);
+                            ctx.lineWidth = Math.max(2, minDim * 0.014 + pulse * 2);
+                            ctx.strokeStyle = 'rgba(216, 180, 254, ' + (0.68 + pulse * 0.32).toFixed(2) + ')';
+                            ctx.stroke();
+
+                        } else if (currentRingStyle === 1) {
+                            /* Mod 1: Çift Yörünge (İçe ve Dışa Aynalı Simetrik Çift Halka) */
+                            var midRadius1 = minDim * 0.335 + pulse * (minDim * 0.03);
+                            var outSpan1 = Math.max(10, maxOuterRadius - midRadius1);
+                            var inSpan1 = midRadius1 * 0.48;
+                            var rays1 = 56;
+                            var half1 = rays1 / 2;
+                            ctx.lineCap = 'round';
+                            ctx.lineWidth = Math.max(2, minDim * 0.021);
+
+                            for (var r1 = 0; r1 < rays1; r1++) {
+                                var amp1 = getSymmetricBandAmp(lv, r1, half1);
+                                var sym1 = (r1 < half1) ? r1 : (rays1 - 1 - r1);
+                                var ang1 = (r1 / rays1) * Math.PI * 2 - Math.PI / 2 - ringPhaseAngle * 0.85;
+                                var outLen1 = (minDim * 0.012) + amp1 * outSpan1;
+                                var inLen1 = (minDim * 0.01) + amp1 * inSpan1;
+                                var cos1 = Math.cos(ang1);
+                                var sin1 = Math.sin(ang1);
+                                var hue1 = (300 + (sym1 / half1) * 110 + pulse * 30) % 360;
+                                ctx.strokeStyle = 'hsla(' + Math.round(hue1) + ', 95%, ' + Math.round(58 + amp1 * 18) + '%, 0.94)';
+                                ctx.beginPath();
+                                ctx.moveTo(cx + cos1 * (midRadius1 - inLen1), cy + sin1 * (midRadius1 - inLen1));
+                                ctx.lineTo(cx + cos1 * (midRadius1 + outLen1), cy + sin1 * (midRadius1 + outLen1));
+                                ctx.stroke();
+                            }
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, midRadius1, 0, Math.PI * 2);
+                            ctx.lineWidth = Math.max(2, minDim * 0.012);
+                            ctx.strokeStyle = 'rgba(56, 189, 248, ' + (0.72 + pulse * 0.28).toFixed(2) + ')';
+                            ctx.stroke();
+
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, midRadius1 * 0.34 + pulse * (minDim * 0.035), 0, Math.PI * 2);
+                            ctx.fillStyle = 'rgba(236, 72, 153, ' + (0.22 + pulse * 0.36).toFixed(2) + ')';
+                            ctx.fill();
+
+                        } else if (currentRingStyle === 2) {
+                            /* Mod 2: Akışkan Halo (3 Katmanlı Neon Plazma Dalga Halkası) */
+                            var pts2 = 64;
+                            var half2 = pts2 / 2;
+                            var layers = [
+                                { color: 'rgba(0, 229, 255, 0.92)', fill: 'rgba(0, 229, 255, 0.10)', scale: 1.0, rot: ringPhaseAngle, width: 0.022 },
+                                { color: 'rgba(192, 132, 252, 0.88)', fill: 'rgba(168, 85, 247, 0.10)', scale: 0.86, rot: -ringPhaseAngle * 1.3 + 0.7, width: 0.018 },
+                                { color: 'rgba(244, 63, 94, 0.82)', fill: 'rgba(244, 63, 94, 0.08)', scale: 0.72, rot: ringPhaseAngle * 1.6 + 1.4, width: 0.015 }
+                            ];
+                            for (var li = 0; li < layers.length; li++) {
+                                var lay = layers[li];
+                                var coords = [];
+                                for (var p2 = 0; p2 < pts2; p2++) {
+                                    var amp2 = getSymmetricBandAmp(lv, p2, half2);
+                                    var ripple = Math.sin(p2 * 0.45 + lay.rot * 3) * (minDim * 0.012 * (0.3 + pulse));
+                                    var rad2 = (baseRadius * lay.scale) + amp2 * maxRayLen * lay.scale + ripple;
+                                    var ang2 = (p2 / pts2) * Math.PI * 2 - Math.PI / 2 + lay.rot;
+                                    coords.push({ x: cx + Math.cos(ang2) * rad2, y: cy + Math.sin(ang2) * rad2 });
+                                }
+                                ctx.beginPath();
+                                var firstMidX = (coords[pts2 - 1].x + coords[0].x) / 2;
+                                var firstMidY = (coords[pts2 - 1].y + coords[0].y) / 2;
+                                ctx.moveTo(firstMidX, firstMidY);
+                                for (var k2 = 0; k2 < pts2; k2++) {
+                                    var nxt = coords[(k2 + 1) % pts2];
+                                    var mx = (coords[k2].x + nxt.x) / 2;
+                                    var my = (coords[k2].y + nxt.y) / 2;
+                                    ctx.quadraticCurveTo(coords[k2].x, coords[k2].y, mx, my);
+                                }
+                                ctx.closePath();
+                                ctx.fillStyle = lay.fill;
+                                ctx.fill();
+                                ctx.lineWidth = Math.max(2, minDim * lay.width);
+                                ctx.strokeStyle = lay.color;
+                                ctx.stroke();
+                            }
+
+                        } else if (currentRingStyle === 3) {
+                            /* Mod 3: Yıldız Halkası (Işıltılı İnci Küreler + Yörünge Kıvılcımları) */
+                            var dots3 = 40;
+                            var half3 = dots3 / 2;
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, baseRadius * 0.96, 0, Math.PI * 2);
+                            ctx.lineWidth = Math.max(1.5, minDim * 0.01);
+                            ctx.strokeStyle = 'rgba(250, 204, 21, ' + (0.35 + pulse * 0.4).toFixed(2) + ')';
+                            ctx.stroke();
+
+                            for (var d3 = 0; d3 < dots3; d3++) {
+                                var amp3 = getSymmetricBandAmp(lv, d3, half3);
+                                var sym3 = (d3 < half3) ? d3 : (dots3 - 1 - d3);
+                                var ang3 = (d3 / dots3) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle * 0.9;
+                                var dist3 = baseRadius + amp3 * maxRayLen * 0.92;
+                                var px3 = cx + Math.cos(ang3) * dist3;
+                                var py3 = cy + Math.sin(ang3) * dist3;
+                                var orbR = Math.max(2.4, minDim * (0.016 + amp3 * 0.022));
+                                var hue3 = (42 + (sym3 / half3) * 260 + pulse * 35) % 360;
+
+                                ctx.beginPath();
+                                ctx.moveTo(cx + Math.cos(ang3) * (baseRadius * 0.96), cy + Math.sin(ang3) * (baseRadius * 0.96));
+                                ctx.lineTo(px3, py3);
+                                ctx.lineWidth = Math.max(1.2, minDim * 0.008);
+                                ctx.strokeStyle = 'hsla(' + Math.round(hue3) + ', 95%, 65%, 0.42)';
+                                ctx.stroke();
+
+                                ctx.beginPath();
+                                ctx.arc(px3, py3, orbR, 0, Math.PI * 2);
+                                ctx.fillStyle = 'hsl(' + Math.round(hue3) + ', 98%, ' + Math.round(60 + amp3 * 22) + '%)';
+                                ctx.fill();
+
+                                if (amp3 > 0.42) {
+                                    var sparkDist = Math.min(maxOuterRadius, dist3 + orbR * 2.1);
+                                    ctx.beginPath();
+                                    ctx.arc(cx + Math.cos(ang3) * sparkDist, cy + Math.sin(ang3) * sparkDist, orbR * 0.48, 0, Math.PI * 2);
+                                    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+                                    ctx.fill();
+                                }
+                            }
+
+                        } else if (currentRingStyle === 4) {
+                            /* Mod 4: Süpernova (Kademeli LED Reaktör Halka Blokları) */
+                            var segs4 = 32;
+                            var half4 = segs4 / 2;
+                            var maxTiers = 5;
+                            var tierGap = maxRayLen / maxTiers;
+                            var segArc = (Math.PI * 2 / segs4) * 0.68;
+
+                            var coreGrad4 = ctx.createRadialGradient(cx, cy, 2, cx, cy, baseRadius * 0.92);
+                            coreGrad4.addColorStop(0, 'rgba(251, 146, 60, ' + (0.24 + pulse * 0.42).toFixed(2) + ')');
+                            coreGrad4.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                            ctx.fillStyle = coreGrad4;
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, baseRadius * 0.92, 0, Math.PI * 2);
+                            ctx.fill();
+
+                            ctx.lineCap = 'butt';
+                            ctx.lineWidth = Math.max(2.5, tierGap * 0.66);
+                            for (var s4 = 0; s4 < segs4; s4++) {
+                                var amp4 = getSymmetricBandAmp(lv, s4, half4);
+                                var activeTiers = Math.max(1, Math.min(maxTiers, Math.ceil(amp4 * maxTiers + 0.15)));
+                                var aStart = (s4 / segs4) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle * 0.5;
+                                for (var t4 = 0; t4 < activeTiers; t4++) {
+                                    var rTier = baseRadius + t4 * tierGap + tierGap * 0.45;
+                                    var hue4 = (165 + t4 * 46 + pulse * 20) % 360;
+                                    ctx.strokeStyle = 'hsl(' + Math.round(hue4) + ', 96%, ' + Math.round(54 + t4 * 6) + '%)';
+                                    ctx.beginPath();
+                                    ctx.arc(cx, cy, rTier, aStart, aStart + segArc);
+                                    ctx.stroke();
+                                }
+                            }
+
+                        } else {
+                            /* Mod 5: Prizma Vorteks (Kavisli Türbin Kanatları + Dönen İç Çokgen) */
+                            var blades5 = 36;
+                            var half5 = blades5 / 2;
+                            ctx.lineCap = 'round';
+                            ctx.lineWidth = Math.max(2.2, minDim * 0.022);
+                            for (var b5 = 0; b5 < blades5; b5++) {
+                                var amp5 = getSymmetricBandAmp(lv, b5, half5);
+                                var sym5 = (b5 < half5) ? b5 : (blades5 - 1 - b5);
+                                var a1 = (b5 / blades5) * Math.PI * 2 - Math.PI / 2 + ringPhaseAngle * 1.25;
+                                var twist = 0.22 + amp5 * 0.36;
+                                var rOut5 = baseRadius + (minDim * 0.02) + amp5 * maxRayLen;
+                                var rCtrl5 = baseRadius + (rOut5 - baseRadius) * 0.55;
+                                var hue5 = (250 + (sym5 / half5) * 140 + pulse * 35) % 360;
+                                ctx.strokeStyle = 'hsl(' + Math.round(hue5) + ', 96%, ' + Math.round(58 + amp5 * 18) + '%)';
+                                ctx.beginPath();
+                                ctx.moveTo(cx + Math.cos(a1) * baseRadius, cy + Math.sin(a1) * baseRadius);
+                                ctx.quadraticCurveTo(
+                                    cx + Math.cos(a1 + twist * 0.55) * rCtrl5,
+                                    cy + Math.sin(a1 + twist * 0.55) * rCtrl5,
+                                    cx + Math.cos(a1 + twist) * rOut5,
+                                    cy + Math.sin(a1 + twist) * rOut5
+                                );
+                                ctx.stroke();
+                            }
+
+                            var sides5 = 6;
+                            var polyR = baseRadius * (0.76 + pulse * 0.16);
+                            ctx.beginPath();
+                            for (var v5 = 0; v5 <= sides5; v5++) {
+                                var pa5 = (v5 / sides5) * Math.PI * 2 - ringPhaseAngle * 1.8;
+                                var vx = cx + Math.cos(pa5) * polyR;
+                                var vy = cy + Math.sin(pa5) * polyR;
+                                if (v5 === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+                            }
+                            ctx.closePath();
+                            ctx.lineWidth = Math.max(2, minDim * 0.013);
+                            ctx.strokeStyle = 'rgba(105, 240, 174, ' + (0.62 + pulse * 0.38).toFixed(2) + ')';
                             ctx.stroke();
                         }
-
-                        // Ana neon çember
-                        ctx.beginPath();
-                        ctx.arc(cx, cy, baseRadius, 0, Math.PI * 2);
-                        ctx.lineWidth = 2 + pulse * 1.6;
-                        ctx.strokeStyle = 'rgba(196, 181, 253, ' + (0.6 + pulse * 0.4).toFixed(2) + ')';
-                        ctx.stroke();
 
                         ctx.restore();
                     }
@@ -13129,39 +13508,9 @@ class BrowserController(
                             var rVis = document.getElementById('rhythmVis');
                             if (!rVis) return;
                             rVis.classList.toggle('playing', !!pState.isPlaying);
-                            var lv = (Array.isArray(levels) && levels.length > 0) ? levels : [];
-
-                            if (currentVizStyle === 4) {
-                                drawRingVisualizer(lv, bassPulse || 0);
-                                return;
-                            }
-
-                            if (!cachedRbars || cachedRbars.length === 0) {
-                                cachedRbars = rVis.querySelectorAll('.rbar');
-                            }
-                            var bars = cachedRbars;
-                            if (!bars || bars.length === 0) return;
-                            var numBars = bars.length;
-                            var center = (numBars - 1) / 2;
-
-                            for (var i = 0; i < numBars; i++) {
-                                var val = 0;
-                                if (lv.length > 0) {
-                                    if (currentVizStyle === 1) {
-                                        // Kusursuz simetrik Merkez Dalga: ortada baslar, dışa doğru tizler
-                                        var normDist = Math.abs(i - center) / center;
-                                        var mappedIdx = Math.min(lv.length - 1, Math.floor(normDist * (lv.length - 1)));
-                                        val = lv[mappedIdx] || 0;
-                                    } else {
-                                        // Tüm 24 bandı birebir kullan
-                                        var idx = Math.min(lv.length - 1, Math.floor(i * lv.length / numBars));
-                                        val = lv[idx] || 0;
-                                    }
-                                }
-                                var mult = (currentVizStyle === 3) ? 0.96 : 0.94;
-                                var scale = Math.min(1.0, 0.05 + val * mult).toFixed(3);
-                                bars[i].style.transform = 'scaleY(' + scale + ')';
-                            }
+                            lastSpectrumLevels = (Array.isArray(levels) && levels.length > 0) ? levels : [];
+                            lastBassPulse = Number(bassPulse) || 0;
+                            drawRingVisualizer(lastSpectrumLevels, lastBassPulse);
                         } catch (e) {}
                     };
                     applyVizStyleUi();
@@ -13245,8 +13594,54 @@ class BrowserController(
                         sInp.addEventListener('focus', function() { window.__senseysLastInput = sInp; });
                         sInp.addEventListener('input', function() { renderList(false); });
 
+                        /* Halka Visualizer: Tek Tık -> Animasyon Değiştir, Çift Tık -> Tam Ekran Player */
+                        var rVisEl = document.getElementById('rhythmVis');
+                        var visTapTimer = null;
+                        var lastVisTapMs = 0;
+                        if (rVisEl) {
+                            rVisEl.addEventListener('click', function(ev) {
+                                if (ev && ev.stopPropagation) ev.stopPropagation();
+                                var now = Date.now();
+                                if (now - lastVisTapMs < 290) {
+                                    if (visTapTimer) {
+                                        clearTimeout(visTapTimer);
+                                        visTapTimer = null;
+                                    }
+                                    lastVisTapMs = 0;
+                                    togglePlayerFullscreen();
+                                } else {
+                                    lastVisTapMs = now;
+                                    if (visTapTimer) clearTimeout(visTapTimer);
+                                    visTapTimer = setTimeout(function() {
+                                        visTapTimer = null;
+                                        cycleVisualizerStyle();
+                                    }, 275);
+                                }
+                            });
+                        }
+
+                        /* Player Kartının Boş/Kapak Alanına Çift Tıklandığında da Tam Ekran Aç/Kapat */
+                        var pPaneEl = document.getElementById('playerPane');
+                        var lastPaneTapMs = 0;
+                        if (pPaneEl) {
+                            pPaneEl.addEventListener('click', function(ev) {
+                                var tgt = ev ? ev.target : null;
+                                if (tgt && tgt.closest && tgt.closest('button, input, a, #rhythmVis')) {
+                                    return;
+                                }
+                                var now = Date.now();
+                                if (now - lastPaneTapMs < 300) {
+                                    lastPaneTapMs = 0;
+                                    togglePlayerFullscreen();
+                                } else {
+                                    lastPaneTapMs = now;
+                                }
+                            });
+                        }
+
                         window.addEventListener('resize', function() {
                             updatePlayerUi(true);
+                            drawRingVisualizer(lastSpectrumLevels, lastBassPulse);
                             if (pState.currentTrack) {
                                 var activeCell = document.getElementById('activeSongTitleCell');
                                 if (activeCell) applySmartMarquee(activeCell, pState.currentTrack.title || '');
