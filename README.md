@@ -1,6 +1,13 @@
-# Sensey's Auto Browser
-
-Sensey's Auto Browser; Android tabanlı araç multimedya sistemleri (2 GB+ RAM üniteler dahil), Android Automotive OS (ör. Renault OpenR Link), Android Auto ve telefonlar için geliştirilmiş hızlı, hafif ve açık kaynaklı bir araç içi web tarayıcısı ve multimedya merkezidir.
+<div align="center">
+  <img src="logo.png" alt="Sensey's Auto Browser Logo" width="128" />
+  <h1>Sensey's Auto Browser</h1>
+  <p>
+    <b>Android araç multimedya sistemleri (2 GB+ RAM üniteler dahil), Android Automotive OS (ör. Renault OpenR Link), Android Auto ve telefonlar için geliştirilmiş hızlı, hafif ve açık kaynaklı araç içi web tarayıcısı ve multimedya merkezi.</b>
+  </p>
+  <p>
+    <a href="https://github.com/senseys888/SenseysAutoBrowser/releases"><b>⬇️ Son Sürüm APK İndir (Releases)</b></a>
+  </p>
+</div>
 
 ---
 
@@ -17,7 +24,28 @@ Sensey's Auto Browser; Android tabanlı araç multimedya sistemleri (2 GB+ RAM �
 
 ---
 
-## 🛠️ Gereksinimler ve Derleme
+## 📦 APK İndirme ve Kurulum Rehberi
+
+Güncel APK dosyasını [**Releases**](https://github.com/senseys888/SenseysAutoBrowser/releases) sayfasından indirdikten sonra kullanım şeklinize göre aşağıdaki adımları izleyin:
+
+### 1. Android Araç Multimedya Ekranları / AAOS (Doğrudan Kurulum)
+- Aracınızın kendi Android multimedya sistemine (tablet ekran / Android Automotive OS) veya telefonda doğrudan kullanım için `senseysauto.apk` dosyasını indirip standart bir uygulama gibi yüklemeniz yeterlidir.
+- **KingInstaller veya Shizuku gerekmez;** kurulum tamamlandığında doğrudan açılır.
+
+### 2. Telefon Üzerinden Android Auto Bağlantısı
+Google, Play Store dışından normal şekilde kurulan üçüncü parti video/tarayıcı APK'larını Android Auto menüsünde gizler. Uygulamanın araç ekranındaki Android Auto listesinde görünmesi için:
+
+1. **Android Auto Geliştirici Modunu Açın:**
+   - Telefonunuzda **Ayarlar ➔ Bağlı Cihazlar ➔ Android Auto** ekranına girin.
+   - En alttaki **Sürüm** satırına **10 kez** art arda dokunarak *Geliştirici Modu*'nu etkinleştirin.
+   - Sağ üstteki `⋮` menüsünden **Geliştirici Ayarları**'na girip **Bilinmeyen Kaynaklar (Unknown Sources)** seçeneğini işaretleyin.
+2. **Uygulamayı Android Auto Uyumlu Kurun (İki Yöntemden Biri):**
+   - **Yöntem A — KingInstaller ile Kurulum:** İndirdiğiniz APK dosyasını telefonunuzda **KingInstaller** uygulaması üzerinden kurun.
+   - **Yöntem B — Shizuku ile Tek Tıkla Tanımlama:** APK'yı normal şekilde kurup açın, uygulama içindeki **⚙️ Ayarlar & Android Auto** menüsünden **Shizuku** izni vererek kurulum kaynağını ve sürüş izinlerini tek tuşla aktif edin.
+
+---
+
+## 🛠️ Geliştiriciler İçin Gereksinimler ve Derleme
 
 - **Minimum SDK:** Android 7.0 (API 24)
 - **Hedef SDK:** Android 13 (API 33)
