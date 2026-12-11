@@ -729,11 +729,6 @@ object RadioPlayerEngine {
             exoPlayer = player
             player.volume = currentVolume
 
-            try {
-                SoundEqualizerManager.attachAudioSession(appCtx, player.audioSessionId)
-            } catch (_: Throwable) {
-            }
-
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackGeneration.get() != gen || !isPlayingState) return

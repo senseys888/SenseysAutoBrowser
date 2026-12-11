@@ -6,17 +6,20 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Ana ekranda gösterilen 6 ana butonu, alt favoriler alanı görünürlüğünü
- * ve kişisel hızlı favori kısayollarını yöneten modül.
+ * Ana ekranda gösterilen 6, 8 veya 10 ana butonu (2 satır: 3x2, 4x2, 5x2),
+ * alt favoriler alanı görünürlüğünü ve kişisel hızlı favori kısayollarını yöneten modül.
  */
 object HomeFavoritesManager {
 
     private const val PREFS_NAME = "senseys_home_favorites_prefs"
     private const val KEY_FAVORITES_JSON = "home_favorites_list_v1"
     private const val KEY_HOME_SLOTS_JSON = "home_main_slots_v1"
+    private const val KEY_HOME_SLOT_COUNT = "home_main_slot_count_v1"
     private const val KEY_SHOW_FAVORITES_BAR = "home_show_favorites_bar_v1"
 
-    const val SLOT_COUNT = 6
+    const val DEFAULT_SLOT_COUNT = 6
+    const val MAX_SLOT_COUNT = 10
+    private val VALID_SLOT_COUNTS = setOf(6, 8, 10)
 
     data class FavoriteItem(
         val id: String,
@@ -33,14 +36,39 @@ object HomeFavoritesManager {
         val customIcon: String = ""
     )
 
+    private val REMOVED_LEGACY_SLOT_TYPES = setOf("apps", "gemini", "chatgpt")
+
     private val DEFAULT_SLOT_TYPES = listOf(
         "youtube",
         "ytmusic",
         "assistant",
         "livetv",
         "radio",
-        "senseys"
+        "senseys",
+        "music",
+        "weather_brief",
+        "ram_boost",
+        "settings"
     )
+
+    fun getSlotCount(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getInt(KEY_HOME_SLOT_COUNT, DEFAULT_SLOT_COUNT)
+        return if (saved in VALID_SLOT_COUNTS) saved else DEFAULT_SLOT_COUNT
+    }
+
+    fun setSlotCount(context: Context, count: Int): String {
+        val normalized = when (count) {
+            8 -> 8
+            10 -> 10
+            else -> DEFAULT_SLOT_COUNT
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_HOME_SLOT_COUNT, normalized)
+            .apply()
+        return buildHomeLayoutJson(context)
+    }
 
     fun getDefaultHomeSlots(): List<HomeSlotConfig> {
         return DEFAULT_SLOT_TYPES.map { HomeSlotConfig(type = it) }
@@ -55,13 +83,17 @@ object HomeFavoritesManager {
         return try {
             val arr = JSONArray(raw)
             val result = mutableListOf<HomeSlotConfig>()
-            for (i in 0 until SLOT_COUNT) {
+            for (i in 0 until MAX_SLOT_COUNT) {
                 val obj = arr.optJSONObject(i)
                 if (obj == null) {
                     result.add(HomeSlotConfig(type = DEFAULT_SLOT_TYPES.getOrElse(i) { "empty" }))
                 } else {
-                    val rawType = obj.optString("type", "").trim().ifEmpty {
-                        DEFAULT_SLOT_TYPES.getOrElse(i) { "empty" }
+                    val rawType = obj.optString("type", "").trim().let { savedType ->
+                        when {
+                            savedType.isEmpty() -> DEFAULT_SLOT_TYPES.getOrElse(i) { "empty" }
+                            savedType in REMOVED_LEGACY_SLOT_TYPES -> "empty"
+                            else -> savedType
+                        }
                     }
                     result.add(
                         HomeSlotConfig(
@@ -82,7 +114,7 @@ object HomeFavoritesManager {
 
     private fun saveHomeSlots(context: Context, slots: List<HomeSlotConfig>) {
         val arr = JSONArray()
-        for (i in 0 until SLOT_COUNT) {
+        for (i in 0 until MAX_SLOT_COUNT) {
             val s = slots.getOrElse(i) { HomeSlotConfig(type = "empty") }
             arr.put(
                 JSONObject().apply {
@@ -108,7 +140,7 @@ object HomeFavoritesManager {
         customDesc: String = "",
         customUrl: String = ""
     ): String {
-        if (slotIndex !in 0 until SLOT_COUNT) {
+        if (slotIndex !in 0 until MAX_SLOT_COUNT) {
             return buildHomeLayoutJson(context)
         }
         val current = getHomeSlots(context).toMutableList()
@@ -171,6 +203,7 @@ object HomeFavoritesManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_HOME_SLOTS_JSON)
+            .putInt(KEY_HOME_SLOT_COUNT, DEFAULT_SLOT_COUNT)
             .putBoolean(KEY_SHOW_FAVORITES_BAR, true)
             .apply()
         return buildHomeLayoutJson(context)
@@ -178,10 +211,10 @@ object HomeFavoritesManager {
 
     fun isDefaultHomeLayout(context: Context): Boolean {
         if (!isFavoritesBarVisible(context)) return false
+        if (getSlotCount(context) != DEFAULT_SLOT_COUNT) return false
         val slots = getHomeSlots(context)
-        if (slots.size != DEFAULT_SLOT_TYPES.size) return false
-        for (i in DEFAULT_SLOT_TYPES.indices) {
-            if (slots[i].type != DEFAULT_SLOT_TYPES[i]) return false
+        for (i in 0 until DEFAULT_SLOT_COUNT) {
+            if (slots.getOrNull(i)?.type != DEFAULT_SLOT_TYPES[i]) return false
         }
         return true
     }
@@ -201,6 +234,7 @@ object HomeFavoritesManager {
             )
         }
         return JSONObject().apply {
+            put("slotCount", getSlotCount(context))
             put("showFavoritesBar", isFavoritesBarVisible(context))
             put("isDefault", isDefaultHomeLayout(context))
             put("slots", slotsArr)

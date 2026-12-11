@@ -20,8 +20,7 @@ class CarWebView @JvmOverloads constructor(
 ) : WebView(context, attrs, defStyleAttr) {
 
     /**
-     * Ekran yansıtma (Mirror) moduna geçildiğinde veya uygulama tamamen kapatıldığında
-     * gerçekten duraklatılabilmesi için kontrol bayrağı.
+     * Uygulama tamamen kapatıldığında gerçekten duraklatılabilmesi için kontrol bayrağı.
      */
     var keepMediaAlive: Boolean = true
 

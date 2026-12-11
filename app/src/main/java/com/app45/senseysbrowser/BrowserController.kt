@@ -19,8 +19,6 @@ import android.view.Gravity
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -36,10 +34,8 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.UserAgentMetadata
@@ -51,11 +47,10 @@ import org.json.JSONObject
 /**
  * Hem MainActivity (telefon ekranı / Renault OpenR Link AAOS) hem de CarBrowserActivity
  * (Android Auto araç ekranı) tarafından ortak kullanılan tarayıcı, medya, tam ekran,
- * ekran yansıtma (Screen Mirroring), sürüş esnasında kesintisiz oynatma ve dahili klavye kontrolcüsü.
+ * sürüş esnasında kesintisiz oynatma, canlı bellek yönetimi ve dahili klavye kontrolcüsü.
  */
 class BrowserController(
-    private val rootView: View,
-    private val onRequestMirrorPermission: (() -> Unit)? = null
+    private val rootView: View
 ) {
 
     enum class KeyboardTarget {
@@ -71,9 +66,6 @@ class BrowserController(
         const val RADIO_WEB_URL = "https://senseys-music.vercel.app/radio"
         const val SETTINGS_BASE_URL = "https://senseys.auto.local/settings"
         const val WELCOME_BASE_URL = "https://senseys.auto.local/welcome"
-        const val GEMINI_BASE_URL = "https://senseys.auto.local/gemini"
-        const val CHATGPT_BASE_URL = "https://senseys.auto.local/chatgpt"
-        const val APPS_BASE_URL = "https://senseys.auto.local/apps"
         const val MUSIC_BASE_URL = "https://senseys.auto.local/music"
         const val URL_YOUTUBE = "https://m.youtube.com"
         const val URL_YOUTUBE_MUSIC = "https://music.youtube.com"
@@ -445,60 +437,28 @@ class BrowserController(
     private val btnMenuVideoCover: Button = rootView.findViewById(R.id.btnMenuVideoCover)
     private val btnYtMusic: Button = rootView.findViewById(R.id.btnYtMusic)
     private val btnChrome: Button = rootView.findViewById(R.id.btnChrome)
-    private val btnGeminiAi: Button = rootView.findViewById(R.id.btnGeminiAi)
-    private val btnChatGptAi: Button = rootView.findViewById(R.id.btnChatGptAi)
     private val btnAddCurrentFavorite: Button = rootView.findViewById(R.id.btnAddCurrentFavorite)
-    private val btnPhoneApps: Button = rootView.findViewById(R.id.btnPhoneApps)
     private val btnLiveTv: Button = rootView.findViewById(R.id.btnLiveTv)
     private val btnLocalMusic: Button = rootView.findViewById(R.id.btnLocalMusic)
     private val btnRadio: Button = rootView.findViewById(R.id.btnRadio)
     private val btnWelcomeMessage: Button = rootView.findViewById(R.id.btnWelcomeMessage)
+    private val btnMenuRamBoost: Button = rootView.findViewById(R.id.btnMenuRamBoost)
     private val btnSettings: Button = rootView.findViewById(R.id.btnSettings)
     private val tvMenuAaStatus: TextView = rootView.findViewById(R.id.tvMenuAaStatus)
-    private val tvEqActivePreset: TextView = rootView.findViewById(R.id.tvEqActivePreset)
-    private val btnEqToggle: Button = rootView.findViewById(R.id.btnEqToggle)
-    private val btnEqPresetSuperBass: Button = rootView.findViewById(R.id.btnEqPresetSuperBass)
-    private val btnEqPresetPop: Button = rootView.findViewById(R.id.btnEqPresetPop)
-    private val btnEqPresetRock: Button = rootView.findViewById(R.id.btnEqPresetRock)
-    private val btnEqPresetVocal: Button = rootView.findViewById(R.id.btnEqPresetVocal)
-    private val btnEqPresetCinema: Button = rootView.findViewById(R.id.btnEqPresetCinema)
-    private val btnEqPresetFlat: Button = rootView.findViewById(R.id.btnEqPresetFlat)
-    private val eqSeekBars: List<SeekBar> = listOf(
-        rootView.findViewById(R.id.seekEqBand0),
-        rootView.findViewById(R.id.seekEqBand1),
-        rootView.findViewById(R.id.seekEqBand2),
-        rootView.findViewById(R.id.seekEqBand3),
-        rootView.findViewById(R.id.seekEqBand4)
-    )
-    private val eqValueLabels: List<TextView> = listOf(
-        rootView.findViewById(R.id.tvEqBand0Val),
-        rootView.findViewById(R.id.tvEqBand1Val),
-        rootView.findViewById(R.id.tvEqBand2Val),
-        rootView.findViewById(R.id.tvEqBand3Val),
-        rootView.findViewById(R.id.tvEqBand4Val)
-    )
-    private var isUpdatingEqUiProgrammatically: Boolean = false
     private val menuDrawer: View = rootView.findViewById(R.id.menuDrawer)
     private val menuScrim: View = rootView.findViewById(R.id.menuScrim)
     private val urlInput: EditText = rootView.findViewById(R.id.urlInput)
     private val btnVoiceSearch: Button = rootView.findViewById(R.id.btnVoiceSearch)
     private val btnKeyboard: Button = rootView.findViewById(R.id.btnKeyboard)
+    private val btnRamBoost: Button = rootView.findViewById(R.id.btnRamBoost)
     private val btnGo: Button = rootView.findViewById(R.id.btnGo)
     private val btnFullscreen: Button = rootView.findViewById(R.id.btnFullscreen)
     private val progressBar: ProgressBar = rootView.findViewById(R.id.progressBar)
     val webView: CarWebView = rootView.findViewById(R.id.webView)
-    private val mirrorSurfaceView: SurfaceView = rootView.findViewById(R.id.mirrorSurfaceView)
-    private val mirrorImageView: ImageView = rootView.findViewById(R.id.mirrorImageView)
     private val fullscreenOverlayControls: View = rootView.findViewById(R.id.fullscreenOverlayControls)
     private val btnVideoFitMode: Button = rootView.findViewById(R.id.btnVideoFitMode)
     private val btnFullscreenHome: Button = rootView.findViewById(R.id.btnFullscreenHome)
     private val btnExitFullscreen: Button = rootView.findViewById(R.id.btnExitFullscreen)
-    private val mirrorOverlayControls: View = rootView.findViewById(R.id.mirrorOverlayControls)
-    private val btnMirrorHome: Button = rootView.findViewById(R.id.btnMirrorHome)
-    private val btnMirrorAppsList: Button = rootView.findViewById(R.id.btnMirrorAppsList)
-    private val btnMirrorPhoneBack: Button = rootView.findViewById(R.id.btnMirrorPhoneBack)
-    private val btnMirrorPhoneHome: Button = rootView.findViewById(R.id.btnMirrorPhoneHome)
-    private val btnMirrorPocketDim: Button = rootView.findViewById(R.id.btnMirrorPocketDim)
     private val inAppKeyboard: LinearLayout = rootView.findViewById(R.id.inAppKeyboard)
     private val btnKbTargetToggle: Button = rootView.findViewById(R.id.btnKbTargetToggle)
     private val btnKbClear: Button = rootView.findViewById(R.id.btnKbClear)
@@ -514,8 +474,6 @@ class BrowserController(
     private var isMusicPlayerFullscreenExpanded: Boolean = false
     private var isAutoYoutubeFullscreen: Boolean = false
     private var isShiftEnabled: Boolean = false
-    private var isMirrorModeActive: Boolean = false
-    private var isWaitingForMirrorPermission: Boolean = false
     private var keyboardTarget: KeyboardTarget = KeyboardTarget.AUTO
     private var lastFocusedTargetIsUrlBar: Boolean = false
     private var lastAutoFullscreenUrl: String = ""
@@ -531,75 +489,32 @@ class BrowserController(
         eraseColor(Color.BLACK)
     }
 
+    private var isRamCleaningInUi: Boolean = false
+
+    /**
+     * Üst bardaki, hızlı menüdeki ve ana ekrandaki canlı RAM göstergesini 4 saniyede bir günceller.
+     */
+    private val ramMonitorRunnable = object : Runnable {
+        override fun run() {
+            if (!isRamCleaningInUi) {
+                refreshRamStatusUi(pushToWeb = true)
+            }
+            mainHandler.postDelayed(this, 4000L)
+        }
+    }
+
     /**
      * Araç hareket halindeyken WebView zamanlayıcılarının ve medya akışının
      * uyku moduna geçmesini önleyen periyodik bekçi (watchdog).
      */
     private val keepAliveRunnable = object : Runnable {
         override fun run() {
-            if (!isMirrorModeActive) {
-                try {
-                    webView.keepMediaAlive = true
-                    webView.resumeTimers()
-                } catch (_: Exception) {
-                }
+            try {
+                webView.keepMediaAlive = true
+                webView.resumeTimers()
+            } catch (_: Exception) {
             }
             mainHandler.postDelayed(this, 1500L)
-        }
-    }
-
-    private val projectionStateListener: () -> Unit = {
-        if (ScreenMirrorService.isPhoneStreamReceiving() || (isMirrorModeActive && ScreenMirrorService.isLocalMirrorReady())) {
-            enterInteractiveMirrorView()
-        } else if (isMirrorModeActive || isWaitingForMirrorPermission) {
-            if (mirrorImageView.visibility == View.VISIBLE) {
-                mirrorImageView.visibility = View.GONE
-                mirrorOverlayControls.visibility = View.GONE
-                webView.visibility = View.VISIBLE
-                setUiFullscreen(false)
-            }
-            if (webView.url?.startsWith(APPS_BASE_URL) != true) {
-                refreshMirrorHubPage()
-            }
-        }
-    }
-
-    private val mirrorAppSessionListener: (String?) -> Unit = { _ ->
-        enterInteractiveMirrorView()
-    }
-
-    private fun enterInteractiveMirrorView() {
-        isWaitingForMirrorPermission = false
-        isMirrorModeActive = true
-        progressBar.visibility = View.GONE
-        webView.keepMediaAlive = false
-        webView.forcePauseForMirroring()
-        webView.visibility = View.GONE
-        mirrorSurfaceView.visibility = View.GONE
-        mirrorImageView.visibility = View.VISIBLE
-        topBar.visibility = View.GONE
-        inAppKeyboard.visibility = View.GONE
-        fullscreenOverlayControls.visibility = View.GONE
-        mirrorOverlayControls.visibility = View.VISIBLE
-        mirrorOverlayControls.bringToFront()
-        updateMirrorPocketDimButtonUi()
-        (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(true)
-        val appLabel = PhoneAppsManager.getActiveMirroredAppLabel(rootView.context)
-        urlInput.setText("📱 $appLabel Yansıtılıyor")
-    }
-
-    private fun updateMirrorPocketDimButtonUi() {
-        val dimOn = PhoneAppsManager.isPocketDimEnabled(rootView.context)
-        if (dimOn) {
-            btnMirrorPocketDim.text = "🔆 Ekran Karartıldı"
-            btnMirrorPocketDim.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#DD00695C"))
-            btnMirrorPocketDim.setTextColor(Color.parseColor("#69F0AE"))
-        } else {
-            btnMirrorPocketDim.text = "🌑 Cep Modu"
-            btnMirrorPocketDim.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#DD37474F"))
-            btnMirrorPocketDim.setTextColor(Color.parseColor("#FFD54F"))
         }
     }
 
@@ -932,170 +847,7 @@ class BrowserController(
         }
     }
 
-    class PhoneAppsBridge(private val controller: BrowserController) {
-        @android.webkit.JavascriptInterface
-        fun loadAppsAsync() {
-            val ctx = controller.rootView.context
-            Thread {
-                val jsonStr = PhoneAppsManager.buildAppsStateJson(ctx)
-                val quoted = JSONObject.quote(jsonStr)
-                controller.mainHandler.post {
-                    controller.webView.evaluateJavascript(
-                        "if(typeof window.__onPhoneAppsLoaded==='function'){window.__onPhoneAppsLoaded($quoted);}",
-                        null
-                    )
-                }
-            }.start()
-        }
-
-        @android.webkit.JavascriptInterface
-        fun launchApp(packageName: String, forceMirror: Boolean): String {
-            val ctx = controller.rootView.context
-            val status = PhoneAppsManager.launchAppInBrowserMirror(ctx, packageName, forceMirror)
-            if (status == "WAITING_PERMISSION") {
-                controller.mainHandler.post {
-                    Toast.makeText(
-                        ctx,
-                        "📱 Lütfen telefon ekranında çıkan tek seferlik 'Şimdi Başlat' onayına dokunun.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-            return status
-        }
-
-        @android.webkit.JavascriptInterface
-        fun startFullMirror(): String {
-            val ctx = controller.rootView.context
-            return if (ScreenMirrorService.hasPermission()) {
-                PhoneAppsManager.onMirrorPermissionGranted(ctx, null)
-                "MIRROR_STARTED"
-            } else {
-                MirrorPermissionActivity.launchOnPhoneDisplay(ctx, null)
-                controller.mainHandler.post {
-                    Toast.makeText(
-                        ctx,
-                        "📱 Lütfen telefon ekranında çıkan 'Şimdi Başlat' onayına dokunun.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                "WAITING_PERMISSION"
-            }
-        }
-
-        @android.webkit.JavascriptInterface
-        fun togglePin(packageName: String): Boolean {
-            return PhoneAppsManager.togglePinApp(controller.rootView.context, packageName)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setPocketDim(enabled: Boolean): Boolean {
-            val ok = PhoneAppsManager.setPocketDimEnabled(controller.rootView.context, enabled)
-            controller.mainHandler.post {
-                controller.updateMirrorPocketDimButtonUi()
-            }
-            return if (ok) enabled else PhoneAppsManager.isPocketDimEnabled(controller.rootView.context)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun openAccessibilitySettings() {
-            PhoneAppsManager.openAccessibilitySettingsOnPhone(controller.rootView.context)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun openInAppKeyboard() {
-            controller.mainHandler.post {
-                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
-                controller.lastFocusedTargetIsUrlBar = false
-                controller.updateTargetIndicatorButton()
-                controller.toggleInAppKeyboard(true)
-            }
-        }
-    }
-
     class GeminiAndFavoritesBridge(private val controller: BrowserController) {
-        @android.webkit.JavascriptInterface
-        fun askQuestion(question: String) {
-            val ctx = controller.rootView.context
-            GeminiVoiceHelper.askGeminiAsync(ctx, question) { res ->
-                controller.mainHandler.post {
-                    val payload = JSONObject().apply {
-                        put("success", res.success)
-                        put("reply", res.replyText)
-                        put("error", res.errorMessage ?: "")
-                        put("history", GeminiVoiceHelper.getHistoryJsonArray())
-                    }.toString()
-                    val quoted = JSONObject.quote(payload)
-                    controller.webView.evaluateJavascript(
-                        "if(typeof window.__onGeminiAnswerReady==='function'){window.__onGeminiAnswerReady($quoted);}",
-                        null
-                    )
-                    if (res.success && res.replyText.isNotBlank()) {
-                        WelcomeVoiceManager.speakNow(
-                            ctx,
-                            res.replyText,
-                            isManualTest = false,
-                            onComplete = {
-                                val curUrl = controller.webView.url.orEmpty()
-                                if (GeminiVoiceHelper.isAutoListenLoopEnabled(ctx) &&
-                                    curUrl.startsWith(GEMINI_BASE_URL)
-                                ) {
-                                    controller.mainHandler.postDelayed({
-                                        controller.startNativeVoiceSearch("gemini_native")
-                                    }, 350L)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        @android.webkit.JavascriptInterface
-        fun saveApiKey(key: String): String {
-            val ctx = controller.rootView.context
-            GeminiVoiceHelper.setApiKey(ctx, key)
-            controller.mainHandler.post {
-                val msg = if (GeminiVoiceHelper.hasApiKey(ctx)) "✅ Gemini API anahtarı kaydedildi!" else "ℹ️ API anahtarı temizlendi."
-                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-            }
-            return JSONObject().apply {
-                put("hasApiKey", GeminiVoiceHelper.hasApiKey(ctx))
-                put("maskedKey", GeminiVoiceHelper.maskApiKey(GeminiVoiceHelper.getApiKey(ctx)))
-            }.toString()
-        }
-
-        @android.webkit.JavascriptInterface
-        fun clearConversation() {
-            GeminiVoiceHelper.clearHistory()
-            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setAutoListenLoop(enabled: Boolean) {
-            GeminiVoiceHelper.setAutoListenLoopEnabled(controller.rootView.context, enabled)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setWebAutoSpeak(enabled: Boolean) {
-            GeminiVoiceHelper.setWebAutoSpeakEnabled(controller.rootView.context, enabled)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun speakWebReply(rawReply: String) {
-            val ctx = controller.rootView.context
-            if (!GeminiVoiceHelper.isWebAutoSpeakEnabled(ctx)) return
-            val cleaned = GeminiVoiceHelper.cleanTextForSpeech(rawReply)
-            if (cleaned.isNotEmpty()) {
-                WelcomeVoiceManager.speakNow(ctx, cleaned, isManualTest = false)
-            }
-        }
-
-        @android.webkit.JavascriptInterface
-        fun stopSpeaking() {
-            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
-        }
-
         @android.webkit.JavascriptInterface
         fun openInAppKeyboard() {
             controller.mainHandler.post {
@@ -1159,6 +911,12 @@ class BrowserController(
         }
 
         @android.webkit.JavascriptInterface
+        fun setHomeSlotCount(count: Int): String {
+            val ctx = controller.rootView.context
+            return HomeFavoritesManager.setSlotCount(ctx, count)
+        }
+
+        @android.webkit.JavascriptInterface
         fun setFavoritesBarVisible(visible: Boolean): String {
             val ctx = controller.rootView.context
             return HomeFavoritesManager.setFavoritesBarVisible(ctx, visible)
@@ -1178,48 +936,7 @@ class BrowserController(
             return updatedJson
         }
 
-        // --- Tam Ekran Ayarlar Merkezi: Ekolayzer & Video Boyutu Köprüleri ---
-
-        private fun buildEqJson(ctx: Context): String {
-            val bands = SoundEqualizerManager.getBandsDb(ctx)
-            val bandsArr = org.json.JSONArray()
-            for (b in bands) bandsArr.put(b)
-            return JSONObject().apply {
-                put("enabled", SoundEqualizerManager.isEnabled(ctx))
-                put("presetId", SoundEqualizerManager.getCurrentPresetId(ctx))
-                put("bands", bandsArr)
-            }.toString()
-        }
-
-        @android.webkit.JavascriptInterface
-        fun getEqualizerStateJson(): String {
-            val ctx = controller.rootView.context
-            return buildEqJson(ctx)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun toggleEqualizer(): String {
-            val ctx = controller.rootView.context
-            SoundEqualizerManager.toggleEnabled(ctx)
-            controller.mainHandler.post { controller.refreshEqualizerUi() }
-            return buildEqJson(ctx)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun selectEqualizerPreset(presetId: String): String {
-            val ctx = controller.rootView.context
-            SoundEqualizerManager.selectPreset(ctx, presetId)
-            controller.mainHandler.post { controller.refreshEqualizerUi() }
-            return buildEqJson(ctx)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setEqualizerBand(bandIndex: Int, valueDb: Int): String {
-            val ctx = controller.rootView.context
-            SoundEqualizerManager.setBandLevelDb(ctx, bandIndex, valueDb)
-            controller.mainHandler.post { controller.refreshEqualizerUi() }
-            return buildEqJson(ctx)
-        }
+        // --- Tam Ekran Ayarlar Merkezi: Video Boyutu Köprüleri ---
 
         @android.webkit.JavascriptInterface
         fun getVideoFitPreference(): String {
@@ -1266,98 +983,18 @@ class BrowserController(
             }
             return cleanFit
         }
-    }
 
-    class ChatGptBridge(private val controller: BrowserController) {
+        // --- Canlı RAM Durumu ve Tek Dokunuşla Bellek / Önbellek Temizleme Köprüsü ---
+
         @android.webkit.JavascriptInterface
-        fun askQuestion(question: String) {
-            val ctx = controller.rootView.context
-            ChatGptVoiceHelper.askChatGptAsync(ctx, question) { res ->
-                controller.mainHandler.post {
-                    val payload = JSONObject().apply {
-                        put("success", res.success)
-                        put("reply", res.replyText)
-                        put("error", res.errorMessage ?: "")
-                        put("history", ChatGptVoiceHelper.getHistoryJsonArray())
-                    }.toString()
-                    val quoted = JSONObject.quote(payload)
-                    controller.webView.evaluateJavascript(
-                        "if(typeof window.__onChatGptAnswerReady==='function'){window.__onChatGptAnswerReady($quoted);}",
-                        null
-                    )
-                    if (res.success && res.replyText.isNotBlank()) {
-                        WelcomeVoiceManager.speakNow(
-                            ctx,
-                            res.replyText,
-                            isManualTest = false,
-                            onComplete = {
-                                val curUrl = controller.webView.url.orEmpty()
-                                if (ChatGptVoiceHelper.isAutoListenLoopEnabled(ctx) &&
-                                    curUrl.startsWith(CHATGPT_BASE_URL)
-                                ) {
-                                    controller.mainHandler.postDelayed({
-                                        controller.startNativeVoiceSearch("chatgpt_native")
-                                    }, 350L)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
+        fun getRamStatusJson(): String {
+            return RamMemoryManager.getRamSnapshot(controller.rootView.context).toJson().toString()
         }
 
         @android.webkit.JavascriptInterface
-        fun saveApiKey(key: String): String {
-            val ctx = controller.rootView.context
-            ChatGptVoiceHelper.setApiKey(ctx, key)
+        fun triggerRamClean() {
             controller.mainHandler.post {
-                val msg = if (ChatGptVoiceHelper.hasApiKey(ctx)) "✅ OpenAI API anahtarı kaydedildi!" else "ℹ️ API anahtarı temizlendi."
-                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-            }
-            return JSONObject().apply {
-                put("hasApiKey", ChatGptVoiceHelper.hasApiKey(ctx))
-                put("maskedKey", ChatGptVoiceHelper.maskApiKey(ChatGptVoiceHelper.getApiKey(ctx)))
-            }.toString()
-        }
-
-        @android.webkit.JavascriptInterface
-        fun clearConversation() {
-            ChatGptVoiceHelper.clearHistory()
-            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setAutoListenLoop(enabled: Boolean) {
-            ChatGptVoiceHelper.setAutoListenLoopEnabled(controller.rootView.context, enabled)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun setWebAutoSpeak(enabled: Boolean) {
-            ChatGptVoiceHelper.setWebAutoSpeakEnabled(controller.rootView.context, enabled)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun speakWebReply(rawReply: String) {
-            val ctx = controller.rootView.context
-            if (!ChatGptVoiceHelper.isWebAutoSpeakEnabled(ctx)) return
-            val cleaned = ChatGptVoiceHelper.cleanTextForSpeech(rawReply)
-            if (cleaned.isNotEmpty()) {
-                WelcomeVoiceManager.speakNow(ctx, cleaned, isManualTest = false)
-            }
-        }
-
-        @android.webkit.JavascriptInterface
-        fun stopSpeaking() {
-            WelcomeVoiceManager.stopSpeaking(controller.rootView.context)
-        }
-
-        @android.webkit.JavascriptInterface
-        fun openInAppKeyboard() {
-            controller.mainHandler.post {
-                controller.keyboardTarget = KeyboardTarget.WEB_VIEW
-                controller.lastFocusedTargetIsUrlBar = false
-                controller.updateTargetIndicatorButton()
-                controller.toggleInAppKeyboard(true)
+                controller.triggerRamBoostAndCacheClean(showToast = true)
             }
         }
     }
@@ -1467,23 +1104,10 @@ class BrowserController(
 
     init {
         setupTopBarControls()
-        setupEqualizerControls()
-        setupMirrorSurfaceView()
-        setupMirrorTouchAndOverlayControls()
         setupWebView()
         setupInAppKeyboard()
         AndroidAutoManager.setMediaSessionCallbackListener(mediaSessionCallbackListener)
         AndroidAutoManager.addStateListener(androidAutoStateListener)
-        PhoneAppsManager.addMirrorSessionListener(mirrorAppSessionListener)
-        ScreenMirrorService.setFrameListener { bitmap ->
-            mirrorImageView.setImageBitmap(bitmap)
-            if ((isMirrorModeActive || ScreenMirrorService.isPhoneStreamReceiving()) &&
-                mirrorImageView.visibility != View.VISIBLE
-            ) {
-                enterInteractiveMirrorView()
-            }
-        }
-        ScreenMirrorService.addStateListener(projectionStateListener)
         if (RadioPlayerEngine.isRadioSessionActive()) {
             loadOnlineRadioHub()
         } else if (LocalMusicPlayerManager.isMusicSessionActive()) {
@@ -1491,14 +1115,110 @@ class BrowserController(
         } else {
             loadHomeDashboard()
         }
-        // İlk ekran çizimini (Android Auto Projection Surface el sıkışmasını) geciktirmemek için
-        // ağ dinleyicisini ve periyodik bekçiyi ana ekran yüklendikten sonra başlat
-        mainHandler.postDelayed({
-            if (ScreenMirrorService.isCarDevice(rootView.context) || rootView.context is CarBrowserActivity) {
-                ScreenMirrorService.startCarReceiver()
-            }
-        }, 1200L)
         mainHandler.postDelayed(keepAliveRunnable, 1800L)
+        refreshRamStatusUi(pushToWeb = false)
+        mainHandler.postDelayed(ramMonitorRunnable, 2500L)
+    }
+
+    fun refreshRamStatusUi(pushToWeb: Boolean = false) {
+        val ctx = rootView.context
+        val snap = RamMemoryManager.getRamSnapshot(ctx)
+        val widthDp = try {
+            rootView.resources.configuration.screenWidthDp
+        } catch (_: Throwable) {
+            600
+        }
+
+        val (bgHex, textHex, icon) = when (snap.statusLevel) {
+            "critical" -> Triple("#881337", "#FECDD3", "🔥")
+            "warn" -> Triple("#78350F", "#FDE68A", "⚡")
+            else -> Triple("#0F5132", "#A7F3D0", "⚡")
+        }
+
+        val topLabel = when {
+            widthDp >= 760 -> "$icon %${snap.usedPercent} • ${snap.availMb}MB"
+            widthDp >= 480 -> "$icon %${snap.usedPercent}"
+            else -> "$icon${snap.usedPercent}%"
+        }
+        btnRamBoost.text = topLabel
+        btnRamBoost.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Color.parseColor(bgHex))
+        btnRamBoost.setTextColor(Color.parseColor(textHex))
+
+        btnMenuRamBoost.text =
+            "$icon   RAM: ${snap.usedGbText}/${snap.totalGbText} GB (%${snap.usedPercent}) • Temizle"
+        btnMenuRamBoost.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Color.parseColor(bgHex))
+        btnMenuRamBoost.setTextColor(Color.parseColor(textHex))
+
+        if (pushToWeb) {
+            val curUrl = webView.url.orEmpty()
+            if (curUrl.isBlank() || curUrl.startsWith(HOME_BASE_URL)) {
+                val jsonQuoted = JSONObject.quote(snap.toJson().toString())
+                webView.evaluateJavascript(
+                    "if(typeof window.__onLiveRamUpdate==='function'){window.__onLiveRamUpdate($jsonQuoted);}",
+                    null
+                )
+            }
+        }
+    }
+
+    fun triggerRamBoostAndCacheClean(showToast: Boolean = true) {
+        if (isRamCleaningInUi) return
+        isRamCleaningInUi = true
+        val ctx = rootView.context
+
+        btnRamBoost.text = "⏳ ..."
+        btnMenuRamBoost.text = "⏳   Bellek ve Önbellek Temizleniyor..."
+
+        val curUrl = webView.url.orEmpty()
+        if (curUrl.isBlank() || curUrl.startsWith(HOME_BASE_URL)) {
+            webView.evaluateJavascript(
+                "if(typeof window.__onRamCleanState==='function'){window.__onRamCleanState('cleaning', null);}",
+                null
+            )
+        }
+
+        RamMemoryManager.boostAndCleanMemory(
+            context = ctx,
+            webView = webView,
+            clearDiskCache = true
+        ) { result ->
+            isRamCleaningInUi = false
+            val after = result.after
+            btnRamBoost.text = "✅ %${after.usedPercent}"
+            btnRamBoost.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#065F46"))
+            btnRamBoost.setTextColor(Color.parseColor("#A7F3D0"))
+
+            val resultQuoted = JSONObject.quote(result.toJson().toString())
+            val nowUrl = webView.url.orEmpty()
+            if (nowUrl.isBlank() || nowUrl.startsWith(HOME_BASE_URL)) {
+                webView.evaluateJavascript(
+                    "if(typeof window.__onRamCleanState==='function'){window.__onRamCleanState('done', $resultQuoted);}",
+                    null
+                )
+            }
+
+            if (showToast) {
+                val freedPart = if (result.effectiveFreedMb > 0L) {
+                    " (+${result.effectiveFreedMb} MB açıldı)"
+                } else {
+                    ""
+                }
+                Toast.makeText(
+                    ctx,
+                    "⚡ Bellek & Önbellek temizlendi$freedPart • Boş RAM: ${after.availMb} MB (%${after.usedPercent} dolu)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+
+            mainHandler.postDelayed({
+                if (!isRamCleaningInUi) {
+                    refreshRamStatusUi(pushToWeb = true)
+                }
+            }, 2200L)
+        }
     }
 
     private fun setupTopBarControls() {
@@ -1539,7 +1259,6 @@ class BrowserController(
         btnMenu.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadAndroidAutoSettingsHub()
         }
 
@@ -1550,21 +1269,18 @@ class BrowserController(
         btnTopHome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
         }
 
         btnHome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
         }
 
         btnCustomizeHome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             navigateHomeWithMusicPromptIfNeeded(openCustomize = true)
         }
 
@@ -1576,36 +1292,19 @@ class BrowserController(
         btnYoutube.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadUrl(URL_YOUTUBE)
         }
 
         btnYtMusic.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadUrl(URL_YOUTUBE_MUSIC)
         }
 
         btnChrome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             startVoiceAssistant()
-        }
-
-        btnGeminiAi.setOnClickListener {
-            closeMenuDrawer()
-            exitAllFullscreenModes()
-            stopScreenMirroringView()
-            loadGeminiVoiceHub()
-        }
-
-        btnChatGptAi.setOnClickListener {
-            closeMenuDrawer()
-            exitAllFullscreenModes()
-            stopScreenMirroringView()
-            loadChatGptVoiceHub()
         }
 
         btnAddCurrentFavorite.setOnClickListener {
@@ -1613,52 +1312,44 @@ class BrowserController(
             pinCurrentPageToHomeFavorites()
         }
 
-        btnPhoneApps.setOnClickListener {
-            closeMenuDrawer()
-            exitAllFullscreenModes()
-            stopScreenMirroringView()
-            loadPhoneAppsHub()
-        }
-
         btnLiveTv.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadLiveTvHub()
         }
 
         btnLocalMusic.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadLocalMusicHub()
         }
 
         btnRadio.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadOnlineRadioHub()
         }
 
         btnWelcomeMessage.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadWelcomeMessageHub()
+        }
+
+        btnMenuRamBoost.setOnClickListener {
+            closeMenuDrawer()
+            triggerRamBoostAndCacheClean(showToast = true)
         }
 
         btnSettings.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadAndroidAutoSettingsHub()
         }
 
         tvMenuAaStatus.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadAndroidAutoSettingsHub()
         }
 
@@ -1674,10 +1365,14 @@ class BrowserController(
             toggleInAppKeyboard()
         }
 
+        btnRamBoost.setOnClickListener {
+            closeMenuDrawer()
+            triggerRamBoostAndCacheClean(showToast = true)
+        }
+
         btnGo.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             navigateFromUrlBar()
         }
 
@@ -1720,7 +1415,6 @@ class BrowserController(
         btnFullscreenHome.setOnClickListener {
             closeMenuDrawer()
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadHomeDashboard()
         }
 
@@ -1746,138 +1440,12 @@ class BrowserController(
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupEqualizerControls() {
-        val ctx = rootView.context
-        SoundEqualizerManager.ensureLoaded(ctx)
-
-        btnEqToggle.setOnClickListener {
-            SoundEqualizerManager.toggleEnabled(ctx)
-            refreshEqualizerUi()
-        }
-
-        val presetButtons = mapOf(
-            SoundEqualizerManager.PRESET_SUPER_BASS to btnEqPresetSuperBass,
-            SoundEqualizerManager.PRESET_POP to btnEqPresetPop,
-            SoundEqualizerManager.PRESET_ROCK to btnEqPresetRock,
-            SoundEqualizerManager.PRESET_VOCAL to btnEqPresetVocal,
-            SoundEqualizerManager.PRESET_CINEMA to btnEqPresetCinema,
-            SoundEqualizerManager.PRESET_FLAT to btnEqPresetFlat
-        )
-
-        for ((presetId, btn) in presetButtons) {
-            btn.setOnClickListener {
-                SoundEqualizerManager.selectPreset(ctx, presetId)
-                refreshEqualizerUi()
-            }
-        }
-
-        for (bandIdx in eqSeekBars.indices) {
-            val seekBar = eqSeekBars[bandIdx]
-            seekBar.setOnTouchListener { v, event ->
-                if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                false
-            }
-            seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser || isUpdatingEqUiProgrammatically) return
-                    val db = (progress - 10).coerceIn(SoundEqualizerManager.MIN_DB, SoundEqualizerManager.MAX_DB)
-                    SoundEqualizerManager.setBandLevelDb(ctx, bandIdx, db)
-                    eqValueLabels[bandIdx].text = formatDbText(db)
-                    refreshEqualizerHeaderAndButtonsOnly()
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) {
-                    bar?.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-
-                override fun onStopTrackingTouch(bar: SeekBar?) {
-                    refreshEqualizerUi()
-                }
-            })
-        }
-
-        refreshEqualizerUi()
-    }
-
-    private fun formatDbText(db: Int): String {
-        return if (db > 0) "+$db dB" else "$db dB"
-    }
-
-    private fun refreshEqualizerHeaderAndButtonsOnly() {
-        val ctx = rootView.context
-        val enabled = SoundEqualizerManager.isEnabled(ctx)
-        val presetId = SoundEqualizerManager.getCurrentPresetId(ctx)
-
-        if (enabled) {
-            btnEqToggle.text = "AÇIK ●"
-            btnEqToggle.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#00C853"))
-        } else {
-            btnEqToggle.text = "KAPALI ○"
-            btnEqToggle.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#37474F"))
-        }
-
-        val presetTitle = when (presetId) {
-            SoundEqualizerManager.PRESET_SUPER_BASS -> "🔥 Süper Bass"
-            SoundEqualizerManager.PRESET_POP -> "🎵 Pop"
-            SoundEqualizerManager.PRESET_ROCK -> "🎸 Rock"
-            SoundEqualizerManager.PRESET_VOCAL -> "🎙️ Vokal"
-            SoundEqualizerManager.PRESET_CINEMA -> "🎬 Sinema"
-            SoundEqualizerManager.PRESET_FLAT -> "⚖️ Düz (0 dB)"
-            else -> "✍️ Manuel (Özel)"
-        }
-        tvEqActivePreset.text = if (enabled) "Aktif: $presetTitle" else "Kapalı ($presetTitle)"
-        tvEqActivePreset.setTextColor(
-            Color.parseColor(if (enabled) "#69F0AE" else "#94A3B8")
-        )
-
-        val presetButtons = listOf(
-            SoundEqualizerManager.PRESET_SUPER_BASS to btnEqPresetSuperBass,
-            SoundEqualizerManager.PRESET_POP to btnEqPresetPop,
-            SoundEqualizerManager.PRESET_ROCK to btnEqPresetRock,
-            SoundEqualizerManager.PRESET_VOCAL to btnEqPresetVocal,
-            SoundEqualizerManager.PRESET_CINEMA to btnEqPresetCinema,
-            SoundEqualizerManager.PRESET_FLAT to btnEqPresetFlat
-        )
-
-        for ((id, btn) in presetButtons) {
-            val isSelected = presetId == id
-            val colorHex = when {
-                isSelected && id == SoundEqualizerManager.PRESET_SUPER_BASS -> "#FF6D00"
-                isSelected -> "#00897B"
-                else -> "#252A3A"
-            }
-            btn.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor(colorHex))
-        }
-    }
-
-    private fun refreshEqualizerUi() {
-        val ctx = rootView.context
-        val bands = SoundEqualizerManager.getBandsDb(ctx)
-        isUpdatingEqUiProgrammatically = true
-        try {
-            for (i in eqSeekBars.indices) {
-                val db = bands.getOrElse(i) { 0 }
-                eqSeekBars[i].progress = (db + 10).coerceIn(0, 20)
-                eqValueLabels[i].text = formatDbText(db)
-            }
-        } finally {
-            isUpdatingEqUiProgrammatically = false
-        }
-        refreshEqualizerHeaderAndButtonsOnly()
-    }
-
     private fun toggleMenuDrawer() {
         if (menuDrawer.visibility == View.VISIBLE) {
             closeMenuDrawer()
         } else {
             updateMenuAaStatusBadge()
-            refreshEqualizerUi()
+            refreshRamStatusUi(pushToWeb = false)
             refreshVideoModeMenuUi()
             inAppKeyboard.visibility = View.GONE
             menuScrim.visibility = View.VISIBLE
@@ -1917,232 +1485,6 @@ class BrowserController(
             """.trimIndent(),
             null
         )
-    }
-
-    private fun setupMirrorSurfaceView() {
-        mirrorSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                if (isMirrorModeActive && ScreenMirrorService.hasPermission()) {
-                    ScreenMirrorService.attachSurface(
-                        rootView.context,
-                        holder.surface,
-                        mirrorSurfaceView.width,
-                        mirrorSurfaceView.height
-                    )
-                }
-            }
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                if (isMirrorModeActive && ScreenMirrorService.hasPermission()) {
-                    ScreenMirrorService.attachSurface(
-                        rootView.context,
-                        holder.surface,
-                        width,
-                        height
-                    )
-                }
-            }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                ScreenMirrorService.detachSurface(holder.surface)
-            }
-        })
-    }
-
-    /**
-     * "📱 Ekran Yansıt" butonuna veya ana sayfa kartına basıldığında çağrılır.
-     * - Araçta: Aracın kendi ekranını kesinlikle paylaşmaz! Araç Alıcı (Receiver) modunu aktif eder
-     *   ve telefondan gelen ekran akışını araç ekranında gösterir.
-     * - Telefonda: Telefon ekranını yakalayıp kablosuz olarak araca gönderme panelini açar.
-     */
-    fun startScreenMirroring() {
-        RadioPlayerEngine.stop(rootView.context)
-        inAppKeyboard.visibility = View.GONE
-        ScreenMirrorService.startCarReceiver()
-
-        if (ScreenMirrorService.isPhoneStreamReceiving()) {
-            isWaitingForMirrorPermission = false
-            isMirrorModeActive = true
-            progressBar.visibility = View.GONE
-            webView.keepMediaAlive = false
-            webView.forcePauseForMirroring()
-            webView.visibility = View.GONE
-            mirrorSurfaceView.visibility = View.GONE
-            mirrorImageView.visibility = View.VISIBLE
-            setUiFullscreen(true)
-            urlInput.setText("📱 Telefon Ekranı Yansıtılıyor")
-            return
-        }
-
-        isWaitingForMirrorPermission = true
-        isMirrorModeActive = true
-        mirrorSurfaceView.visibility = View.GONE
-        mirrorImageView.visibility = View.GONE
-        webView.visibility = View.VISIBLE
-        urlInput.setText("")
-        urlInput.hint = "📱 Telefon Ekran Yansıtma Bekleniyor..."
-        refreshMirrorHubPage()
-    }
-
-    private fun refreshMirrorHubPage() {
-        webView.loadDataWithBaseURL(
-            HOME_BASE_URL,
-            buildMirrorPermissionHtml(),
-            "text/html",
-            "UTF-8",
-            null
-        )
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupMirrorTouchAndOverlayControls() {
-        val ctx = rootView.context
-
-        btnMirrorHome.setOnClickListener {
-            closeMenuDrawer()
-            stopScreenMirroringView()
-            exitAllFullscreenModes()
-            loadHomeDashboard()
-        }
-
-        btnMirrorAppsList.setOnClickListener {
-            closeMenuDrawer()
-            stopScreenMirroringView()
-            exitAllFullscreenModes()
-            loadPhoneAppsHub()
-        }
-
-        btnMirrorPhoneBack.setOnClickListener {
-            PhoneAppsManager.injectGlobalAction(ctx, "BACK")
-        }
-
-        btnMirrorPhoneHome.setOnClickListener {
-            PhoneAppsManager.injectGlobalAction(ctx, "HOME")
-        }
-
-        btnMirrorPocketDim.setOnClickListener {
-            val nowDim = PhoneAppsManager.togglePocketDimWhileMirroring(ctx)
-            updateMirrorPocketDimButtonUi()
-            val msg = if (nowDim) {
-                "🌑 Cep Modu aktif: Telefon ekranı karartıldı, araç ekranı parlak kalmaya devam ediyor."
-            } else {
-                "🔆 Cep Modu kapatıldı: Telefon ekran ışığı eski seviyesine döndürüldü."
-            }
-            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-        }
-
-        var downViewX = 0f
-        var downViewY = 0f
-        var downPhoneX = -1
-        var downPhoneY = -1
-        var downTimeMs = 0L
-
-        fun mapViewTouchToPhoneCoords(vx: Float, vy: Float): Pair<Int, Int>? {
-            val vw = mirrorImageView.width.toFloat()
-            val vh = mirrorImageView.height.toFloat()
-            val drawable = mirrorImageView.drawable ?: return null
-            val dw = drawable.intrinsicWidth.toFloat()
-            val dh = drawable.intrinsicHeight.toFloat()
-            if (vw <= 1f || vh <= 1f || dw <= 1f || dh <= 1f) return null
-
-            val scale = minOf(vw / dw, vh / dh)
-            val drawnW = dw * scale
-            val drawnH = dh * scale
-            val offsetX = (vw - drawnW) / 2f
-            val offsetY = (vh - drawnH) / 2f
-
-            // Siyah kenar boşluklarına (letterbox) yapılan yanlış dokunuşları yoksay
-            if (vx < offsetX || vx > offsetX + drawnW || vy < offsetY || vy > offsetY + drawnH) {
-                return null
-            }
-
-            val normX = ((vx - offsetX) / drawnW).coerceIn(0f, 1f)
-            val normY = ((vy - offsetY) / drawnH).coerceIn(0f, 1f)
-            val (phoneRealW, phoneRealH) = ScreenMirrorService.getPhoneRealDimensions()
-            val px = (normX * phoneRealW).toInt().coerceIn(1, (phoneRealW - 1).coerceAtLeast(1))
-            val py = (normY * phoneRealH).toInt().coerceIn(1, (phoneRealH - 1).coerceAtLeast(1))
-            return px to py
-        }
-
-        mirrorImageView.setOnTouchListener { v, event ->
-            if (!isMirrorModeActive) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-                    downViewX = event.x
-                    downViewY = event.y
-                    downTimeMs = SystemClock.uptimeMillis()
-                    val mapped = mapViewTouchToPhoneCoords(event.x, event.y)
-                    if (mapped != null) {
-                        downPhoneX = mapped.first
-                        downPhoneY = mapped.second
-                    } else {
-                        downPhoneX = -1
-                        downPhoneY = -1
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (downPhoneX >= 0 && downPhoneY >= 0) {
-                        val elapsed = (SystemClock.uptimeMillis() - downTimeMs).coerceAtLeast(35L)
-                        val dist = kotlin.math.hypot(
-                            (event.x - downViewX).toDouble(),
-                            (event.y - downViewY).toDouble()
-                        )
-                        val touchSlopPx = dpToPx(16).toDouble()
-                        if (dist <= touchSlopPx) {
-                            val tapDur = if (elapsed >= 450L) elapsed.coerceIn(500L, 1000L) else 55L
-                            PhoneAppsManager.injectTap(ctx, downPhoneX, downPhoneY, tapDur)
-                        } else {
-                            val endMapped = mapViewTouchToPhoneCoords(
-                                event.x.coerceIn(0f, mirrorImageView.width.toFloat()),
-                                event.y.coerceIn(0f, mirrorImageView.height.toFloat())
-                            )
-                            val endX = endMapped?.first ?: downPhoneX
-                            val endY = endMapped?.second ?: downPhoneY
-                            PhoneAppsManager.injectSwipe(
-                                ctx,
-                                downPhoneX,
-                                downPhoneY,
-                                endX,
-                                endY,
-                                elapsed.coerceIn(90L, 650L)
-                            )
-                        }
-                    }
-                    downPhoneX = -1
-                    downPhoneY = -1
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    downPhoneX = -1
-                    downPhoneY = -1
-                    true
-                }
-                else -> true
-            }
-        }
-    }
-
-    /**
-     * Ekran yansıtma görünümünü kapatıp tekrar WebView moduna döner.
-     */
-    fun stopScreenMirroringView() {
-        isWaitingForMirrorPermission = false
-        PhoneAppsManager.onMirrorViewClosed(rootView.context)
-        mirrorOverlayControls.visibility = View.GONE
-        if (!isMirrorModeActive && mirrorSurfaceView.visibility != View.VISIBLE && mirrorImageView.visibility != View.VISIBLE) return
-        isMirrorModeActive = false
-        ScreenMirrorService.detachSurface(mirrorSurfaceView.holder.surface)
-        mirrorSurfaceView.visibility = View.GONE
-        mirrorImageView.visibility = View.GONE
-        webView.visibility = View.VISIBLE
-        val hideOuterTopBar = isRadioUrl(webView.url) || (webView.url?.startsWith(LIVETV_BASE_URL) == true)
-        topBar.visibility = if (hideOuterTopBar) View.GONE else View.VISIBLE
-        (rootView.context as? MainActivity)?.setSystemImmersiveFullscreen(false)
-        webView.keepMediaAlive = true
-        webView.onResume()
-        webView.resumeTimers()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -2212,12 +1554,10 @@ class BrowserController(
             webView.addJavascriptInterface(IptvBridge(webView), "SenseysIptvBridge")
             webView.addJavascriptInterface(MediaSessionBridge(this), "SenseysMediaBridge")
             webView.addJavascriptInterface(WelcomeBridge(this), "SenseysWelcomeBridge")
-            webView.addJavascriptInterface(PhoneAppsBridge(this), "SenseysAppsBridge")
             webView.addJavascriptInterface(
                 LocalMusicPlayerManager.MusicBridge(
                     rootView.context,
                     webView,
-                    onOpenEqualizerDrawer = { toggleMenuDrawer() },
                     onOpenInAppKeyboard = {
                         keyboardTarget = KeyboardTarget.WEB_VIEW
                         lastFocusedTargetIsUrlBar = false
@@ -2228,7 +1568,6 @@ class BrowserController(
                 "SenseysMusicBridge"
             )
             webView.addJavascriptInterface(GeminiAndFavoritesBridge(this), "SenseysGeminiBridge")
-            webView.addJavascriptInterface(ChatGptBridge(this), "SenseysChatGptBridge")
             webView.addJavascriptInterface(
                 RadioPlayerEngine.RadioBridge(rootView.context, webView),
                 "SenseysRadioBridge"
@@ -2279,19 +1618,16 @@ class BrowserController(
                 if (targetUrl.startsWith("senseys://home-confirmed")) {
                     val openCust = request.url?.getQueryParameter("customize") == "1"
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadHomeDashboard(openCustomize = openCust)
                     return true
                 }
                 if (targetUrl.startsWith("senseys://home-customize")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     navigateHomeWithMusicPromptIfNeeded(openCustomize = true)
                     return true
                 }
                 if (targetUrl.startsWith("senseys://home")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     navigateHomeWithMusicPromptIfNeeded(openCustomize = false)
                     return true
                 }
@@ -2301,55 +1637,27 @@ class BrowserController(
                 }
                 if (targetUrl.startsWith("senseys://livetv") || targetUrl.startsWith("senseys://tv")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadLiveTvHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://radio")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadOnlineRadioHub()
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://mirror")) {
-                    exitAllFullscreenModes()
-                    startScreenMirroring()
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://apps")) {
-                    exitAllFullscreenModes()
-                    stopScreenMirroringView()
-                    loadPhoneAppsHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://music")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadLocalMusicHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://settings")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadAndroidAutoSettingsHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://welcome")) {
                     exitAllFullscreenModes()
-                    stopScreenMirroringView()
                     loadWelcomeMessageHub()
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://gemini")) {
-                    exitAllFullscreenModes()
-                    stopScreenMirroringView()
-                    loadGeminiVoiceHub()
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://chatgpt")) {
-                    exitAllFullscreenModes()
-                    stopScreenMirroringView()
-                    loadChatGptVoiceHub()
                     return true
                 }
                 if (targetUrl.startsWith("senseys://assistant")) {
@@ -2360,19 +1668,6 @@ class BrowserController(
                 if (targetUrl.startsWith("senseys://aa-action")) {
                     val cmd = request.url?.getQueryParameter("cmd").orEmpty()
                     handleAndroidAutoAction(cmd)
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://request-mirror-permission")) {
-                    val carIp = request.url?.getQueryParameter("carIp")
-                    if (!carIp.isNullOrBlank()) {
-                        ScreenMirrorService.setTargetCarIp(carIp)
-                    }
-                    onRequestMirrorPermission?.invoke()
-                    return true
-                }
-                if (targetUrl.startsWith("senseys://stop-phone-sender")) {
-                    ScreenMirrorService.stopPhoneSender(rootView.context)
-                    refreshMirrorHubPage()
                     return true
                 }
                 if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
@@ -2415,7 +1710,6 @@ class BrowserController(
                 if (!isLocalHub) {
                     injectDriveAndStealthScript(view)
                     AdSkipper.inject(view)
-                    injectGeminiWebOverlayIfNeeded(view, url)
                 }
                 injectInputTrackerScript(view)
             }
@@ -2432,7 +1726,6 @@ class BrowserController(
                     }.start()
                     injectDriveAndStealthScript(view)
                     AdSkipper.inject(view)
-                    injectGeminiWebOverlayIfNeeded(view, url)
                 }
                 injectInputTrackerScript(view)
                 if (!url.isNullOrBlank() && url.startsWith(LIVETV_BASE_URL)) {
@@ -2481,7 +1774,6 @@ class BrowserController(
                 injectDriveAndStealthScript(view)
                 AdSkipper.inject(view)
                 injectInputTrackerScript(view)
-                injectGeminiWebOverlayIfNeeded(view, url)
             }
 
             override fun onReceivedError(
@@ -2515,6 +1807,34 @@ class BrowserController(
                     loadOnlineRadioHub(forceOfflineFallback = true)
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                // 2 GB RAM'li araç multimedya sisteminde işletim sistemi bellek dolduğunda
+                // WebView alt sürecini sonlandırırsa uygulamanın çökmesini engelle ve hafifçe kurtar.
+                try {
+                    RamMemoryManager.onSystemTrimMemory(
+                        rootView.context,
+                        null,
+                        android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+                    )
+                    val lastUrl = view?.url
+                    mainHandler.postDelayed({
+                        try {
+                            if (!lastUrl.isNullOrBlank() && !lastUrl.startsWith(HOME_BASE_URL)) {
+                                webView.loadUrl(lastUrl)
+                            } else {
+                                loadHomeDashboard()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }, 350L)
+                } catch (_: Throwable) {
+                }
+                return true
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -2544,9 +1864,6 @@ class BrowserController(
                     !isRadioUrl(currentUrl) &&
                     !currentUrl.startsWith(SETTINGS_BASE_URL) &&
                     !currentUrl.startsWith(WELCOME_BASE_URL) &&
-                    !currentUrl.startsWith(GEMINI_BASE_URL) &&
-                    !currentUrl.startsWith(CHATGPT_BASE_URL) &&
-                    !currentUrl.startsWith(APPS_BASE_URL) &&
                     !currentUrl.startsWith(MUSIC_BASE_URL) &&
                     !title.isNullOrBlank()
                 ) {
@@ -2799,10 +2116,6 @@ class BrowserController(
     }
 
     private fun updateUrlBarText(url: String?) {
-        if (isMirrorModeActive) {
-            urlInput.setText("📱 Telefon Ekranı Yansıtılıyor")
-            return
-        }
         if (!url.isNullOrBlank() && url.startsWith(LIVETV_BASE_URL)) {
             topBar.visibility = View.GONE
             fullscreenOverlayControls.visibility = View.GONE
@@ -2826,7 +2139,7 @@ class BrowserController(
             fullscreenOverlayControls.visibility = View.GONE
             if (!urlInput.hasFocus()) {
                 urlInput.setText("")
-                urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi, Ekolayzer & Android Auto"
+                urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi & Android Auto"
             }
             return
         }
@@ -2838,34 +2151,13 @@ class BrowserController(
                 urlInput.hint = "📻 Online Radyo — Canlı Radyo İstasyonları"
             }
             return
-        } else if (!isUiFullscreen && customVideoView == null && !isMirrorModeActive) {
+        } else if (!isUiFullscreen && customVideoView == null) {
             topBar.visibility = View.VISIBLE
         }
         if (!url.isNullOrBlank() && url.startsWith(WELCOME_BASE_URL)) {
             if (!urlInput.hasFocus()) {
                 urlInput.setText("")
                 urlInput.hint = "👋 Karşılama Mesajı — Arabaya Biniş Sesli Karşılama Ayarları"
-            }
-            return
-        }
-        if (!url.isNullOrBlank() && url.startsWith(GEMINI_BASE_URL)) {
-            if (!urlInput.hasFocus()) {
-                urlInput.setText("")
-                urlInput.hint = "✨ Gemini Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
-            }
-            return
-        }
-        if (!url.isNullOrBlank() && url.startsWith(CHATGPT_BASE_URL)) {
-            if (!urlInput.hasFocus()) {
-                urlInput.setText("")
-                urlInput.hint = "🤖 ChatGPT Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
-            }
-            return
-        }
-        if (!url.isNullOrBlank() && url.startsWith(APPS_BASE_URL)) {
-            if (!urlInput.hasFocus()) {
-                urlInput.setText("")
-                urlInput.hint = "📱 Telefon Uygulamaları — Dokunmatik Araç Ekranı & Cep Modu"
             }
             return
         }
@@ -2884,7 +2176,6 @@ class BrowserController(
         if (rawText.isEmpty()) return
         inAppKeyboard.visibility = View.GONE
         urlInput.clearFocus()
-        stopScreenMirroringView()
         loadUrl(rawText)
     }
 
@@ -2894,7 +2185,6 @@ class BrowserController(
 
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
-        stopScreenMirroringView()
 
         if (trimmed.equals("senseys://home", ignoreCase = true)) {
             exitAllFullscreenModes()
@@ -2916,16 +2206,6 @@ class BrowserController(
             loadOnlineRadioHub()
             return
         }
-        if (trimmed.equals("senseys://mirror", ignoreCase = true)) {
-            exitAllFullscreenModes()
-            startScreenMirroring()
-            return
-        }
-        if (trimmed.equals("senseys://apps", ignoreCase = true)) {
-            exitAllFullscreenModes()
-            loadPhoneAppsHub()
-            return
-        }
         if (trimmed.equals("senseys://music", ignoreCase = true)) {
             exitAllFullscreenModes()
             loadLocalMusicHub()
@@ -2939,16 +2219,6 @@ class BrowserController(
         if (trimmed.equals("senseys://welcome", ignoreCase = true)) {
             exitAllFullscreenModes()
             loadWelcomeMessageHub()
-            return
-        }
-        if (trimmed.equals("senseys://gemini", ignoreCase = true)) {
-            exitAllFullscreenModes()
-            loadGeminiVoiceHub()
-            return
-        }
-        if (trimmed.equals("senseys://chatgpt", ignoreCase = true)) {
-            exitAllFullscreenModes()
-            loadChatGptVoiceHub()
             return
         }
         if (trimmed.equals("senseys://assistant", ignoreCase = true)) {
@@ -3184,7 +2454,6 @@ class BrowserController(
         hideSystemSoftKeyboard()
         RadioPlayerEngine.stop(rootView.context)
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
@@ -3205,7 +2474,6 @@ class BrowserController(
         RadioPlayerEngine.stop(rootView.context)
         LocalMusicPlayerManager.stop(rootView.context)
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
@@ -3227,7 +2495,6 @@ class BrowserController(
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
@@ -3254,11 +2521,10 @@ class BrowserController(
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
-        urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi, Ekolayzer & Android Auto"
+        urlInput.hint = "⚙️ Tüm Ayarlar — Kontrol Merkezi & Android Auto"
         topBar.visibility = View.GONE
         fullscreenOverlayControls.visibility = View.GONE
         WelcomeVoiceManager.prewarmTts(rootView.context)
@@ -3283,7 +2549,6 @@ class BrowserController(
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
@@ -3309,72 +2574,11 @@ class BrowserController(
         }
     }
 
-    fun loadGeminiVoiceHub() {
-        LocalMusicPlayerManager.setMusicHubVisible(false)
-        inAppKeyboard.visibility = View.GONE
-        hideSystemSoftKeyboard()
-        exitAllFullscreenModes()
-        stopScreenMirroringView()
-        lastFocusedTargetIsUrlBar = false
-        updateTargetIndicatorButton()
-        urlInput.setText("")
-        urlInput.hint = "✨ Gemini Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
-        WelcomeVoiceManager.prewarmTts(rootView.context)
-        webView.loadDataWithBaseURL(
-            GEMINI_BASE_URL,
-            GeminiVoiceHelper.buildGeminiHubHtml(rootView.context),
-            "text/html",
-            "UTF-8",
-            GEMINI_BASE_URL
-        )
-    }
-
-    fun loadChatGptVoiceHub() {
-        LocalMusicPlayerManager.setMusicHubVisible(false)
-        inAppKeyboard.visibility = View.GONE
-        hideSystemSoftKeyboard()
-        exitAllFullscreenModes()
-        stopScreenMirroringView()
-        lastFocusedTargetIsUrlBar = false
-        updateTargetIndicatorButton()
-        urlInput.setText("")
-        urlInput.hint = "🤖 ChatGPT Sesli Yapay Zeka — Eller Serbest Araç Sohbeti"
-        WelcomeVoiceManager.prewarmTts(rootView.context)
-        webView.loadDataWithBaseURL(
-            CHATGPT_BASE_URL,
-            ChatGptVoiceHelper.buildChatGptHubHtml(rootView.context),
-            "text/html",
-            "UTF-8",
-            CHATGPT_BASE_URL
-        )
-    }
-
-    fun loadPhoneAppsHub() {
-        LocalMusicPlayerManager.setMusicHubVisible(false)
-        inAppKeyboard.visibility = View.GONE
-        hideSystemSoftKeyboard()
-        exitAllFullscreenModes()
-        stopScreenMirroringView()
-        lastFocusedTargetIsUrlBar = false
-        updateTargetIndicatorButton()
-        urlInput.setText("")
-        urlInput.hint = "📱 Telefon Uygulamaları — Dokunmatik Araç Ekranı & Cep Modu"
-        AndroidAutoManager.tryRequestShizukuBinderFromManager(rootView.context)
-        webView.loadDataWithBaseURL(
-            APPS_BASE_URL,
-            buildPhoneAppsHubHtml(),
-            "text/html",
-            "UTF-8",
-            APPS_BASE_URL
-        )
-    }
-
     fun loadLocalMusicHub() {
         isMusicPlayerFullscreenExpanded = false
         inAppKeyboard.visibility = View.GONE
         hideSystemSoftKeyboard()
         exitAllFullscreenModes()
-        stopScreenMirroringView()
         lastFocusedTargetIsUrlBar = false
         updateTargetIndicatorButton()
         urlInput.setText("")
@@ -3407,9 +2611,6 @@ class BrowserController(
             curUrl.startsWith(HOME_BASE_URL) ||
             curUrl.startsWith(SETTINGS_BASE_URL) ||
             curUrl.startsWith(WELCOME_BASE_URL) ||
-            curUrl.startsWith(GEMINI_BASE_URL) ||
-            curUrl.startsWith(CHATGPT_BASE_URL) ||
-            curUrl.startsWith(APPS_BASE_URL) ||
             curUrl.startsWith(MUSIC_BASE_URL) ||
             curUrl == "about:blank"
         ) {
@@ -3429,20 +2630,6 @@ class BrowserController(
         val added = HomeFavoritesManager.addFavorite(ctx, pageTitle, curUrl)
         if (added != null) {
             Toast.makeText(ctx, "⭐ \"${added.title}\" ana ekran favorilerine eklendi!", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun injectGeminiWebOverlayIfNeeded(view: WebView?, url: String?) {
-        if (view == null || url.isNullOrBlank()) return
-        val lower = url.lowercase()
-        if (lower.contains("gemini.google.com")) {
-            val autoSpeak = GeminiVoiceHelper.isWebAutoSpeakEnabled(rootView.context)
-            WelcomeVoiceManager.prewarmTts(rootView.context)
-            view.evaluateJavascript(GeminiVoiceHelper.buildWebGeminiOverlayScript(autoSpeak), null)
-        } else if (lower.contains("chatgpt.com") || lower.contains("chat.openai.com")) {
-            val autoSpeak = ChatGptVoiceHelper.isWebAutoSpeakEnabled(rootView.context)
-            WelcomeVoiceManager.prewarmTts(rootView.context)
-            view.evaluateJavascript(ChatGptVoiceHelper.buildWebChatGptOverlayScript(autoSpeak), null)
         }
     }
 
@@ -3540,11 +2727,6 @@ class BrowserController(
             closeMenuDrawer()
             return true
         }
-        if (isMirrorModeActive || isWaitingForMirrorPermission) {
-            stopScreenMirroringView()
-            loadPhoneAppsHub()
-            return true
-        }
         if (customVideoView != null) {
             exitCustomVideoFullscreen()
             return true
@@ -3580,9 +2762,6 @@ class BrowserController(
                     isRadioUrl(currentUrl) ||
                     currentUrl.startsWith(SETTINGS_BASE_URL) ||
                     currentUrl.startsWith(WELCOME_BASE_URL) ||
-                    currentUrl.startsWith(GEMINI_BASE_URL) ||
-                    currentUrl.startsWith(CHATGPT_BASE_URL) ||
-                    currentUrl.startsWith(APPS_BASE_URL) ||
                     !currentUrl.startsWith(HOME_BASE_URL)
                 )
         ) {
@@ -3890,7 +3069,7 @@ class BrowserController(
      */
     private fun onWebViewInputFocusedFromJs() {
         mainHandler.post {
-            if (isMirrorModeActive || customVideoView != null) return@post
+            if (customVideoView != null) return@post
             lastFocusedTargetIsUrlBar = false
             updateTargetIndicatorButton()
             closeMenuDrawer()
@@ -4043,22 +3222,12 @@ class BrowserController(
                 LocalMusicPlayerManager.setDuckingVolume(false)
             }
             val isAsm = listening && activeVoiceHint == "assistant"
-            val isGemNative = listening && activeVoiceHint == "gemini_native"
-            val isGemWeb = listening && activeVoiceHint == "gemini_web"
-            val isGptNative = listening && activeVoiceHint == "chatgpt_native"
-            val isGptWeb = listening && activeVoiceHint == "chatgpt_web"
-            val isSearch = listening && !isAsm && !isGemNative && !isGemWeb && !isGptNative && !isGptWeb
+            val isSearch = listening && !isAsm
             btnVoiceSearch.text = if (isSearch) "🔴" else "🎤"
             btnKbVoice.text = if (isSearch) "🔴 Dinleniyor..." else "🎤 Sesli Ara"
             btnChrome.text = if (isAsm) "🔴   Dinleniyor..." else "🎙️   Sesli Asistan"
-            btnGeminiAi.text = if (isGemNative || isGemWeb) "🔴   Dinleniyor..." else "✨   Gemini Sesli AI"
-            btnChatGptAi.text = if (isGptNative || isGptWeb) "🔴   Dinleniyor..." else "🤖   ChatGPT Sesli AI"
             webView.evaluateJavascript(
-                "if(typeof window.__updateAssistantCardState==='function')window.__updateAssistantCardState($isAsm);" +
-                    "if(typeof window.__updateGeminiNativeMicState==='function')window.__updateGeminiNativeMicState($isGemNative);" +
-                    "if(typeof window.__updateWebGeminiMicState==='function')window.__updateWebGeminiMicState($isGemWeb);" +
-                    "if(typeof window.__updateChatGptNativeMicState==='function')window.__updateChatGptNativeMicState($isGptNative);" +
-                    "if(typeof window.__updateWebChatGptMicState==='function')window.__updateWebChatGptMicState($isGptWeb);",
+                "if(typeof window.__updateAssistantCardState==='function')window.__updateAssistantCardState($isAsm);",
                 null
             )
         }
@@ -4134,7 +3303,6 @@ class BrowserController(
             Toast.makeText(ctx, "🎙️ Ana ekrana dönülüyor", Toast.LENGTH_SHORT).show()
             speakAssistantFeedback("Ana ekrana dönülüyor")
             exitAllFullscreenModes()
-            stopScreenMirroringView()
             loadHomeDashboard()
             return
         }
@@ -4311,20 +3479,6 @@ class BrowserController(
             return
         }
 
-        if (compact.contains("chatgpt") || norm.contains("chat gpt") || compact.contains("openai")) {
-            Toast.makeText(ctx, "🤖 ChatGPT Sesli Yapay Zeka açılıyor...", Toast.LENGTH_SHORT).show()
-            speakAssistantFeedback("ChatGPT açılıyor")
-            loadChatGptVoiceHub()
-            return
-        }
-
-        if (norm.contains("gemini") || norm.contains("yapay zeka")) {
-            Toast.makeText(ctx, "✨ Gemini Sesli Yapay Zeka açılıyor...", Toast.LENGTH_SHORT).show()
-            speakAssistantFeedback("Gemini yapay zeka açılıyor")
-            loadGeminiVoiceHub()
-            return
-        }
-
         if (norm.contains("hava durumu ozeti") ||
             norm.contains("gunun ozeti") ||
             norm.contains("hava kac derece") ||
@@ -4365,36 +3519,6 @@ class BrowserController(
                 }
             }
             return
-        }
-
-        if (norm.contains("telefon uygulamalari") ||
-            norm.contains("uygulamalari ac") ||
-            norm.contains("uygulama menusu") ||
-            norm == "uygulamalar" ||
-            norm == "uygulamalari goster"
-        ) {
-            Toast.makeText(ctx, "📱 Telefon Uygulamaları açılıyor...", Toast.LENGTH_SHORT).show()
-            speakAssistantFeedback("Telefon uygulamaları açılıyor")
-            loadPhoneAppsHub()
-            return
-        }
-
-        if (norm.contains("ekran yansit") || norm.contains("telefonu yansit") || norm.contains("yansitma")) {
-            Toast.makeText(ctx, "📱 Ekran Yansıtma açılıyor...", Toast.LENGTH_SHORT).show()
-            speakAssistantFeedback("Ekran yansıtma açılıyor")
-            startScreenMirroring()
-            return
-        }
-
-        // Telefonda yüklü bir uygulama adı söylendiyse ("WhatsApp aç", "Yandex aç", "E-Devlet aç" vb.)
-        if (norm.endsWith(" ac") || norm.startsWith("ac ") || norm.contains(" uygulamasini")) {
-            val matchedInstalledApp = PhoneAppsManager.findInstalledAppByVoiceCommand(ctx, norm)
-            if (matchedInstalledApp != null) {
-                Toast.makeText(ctx, "📱 ${matchedInstalledApp.label} açılıyor...", Toast.LENGTH_SHORT).show()
-                speakAssistantFeedback("${matchedInstalledApp.label} açılıyor")
-                PhoneAppsManager.launchAppInBrowserMirror(ctx, matchedInstalledApp.packageName, forceMirrorOnPhone = true)
-                return
-            }
         }
 
         if (compact == "google" || compact == "googleac" || norm == "google i ac") {
@@ -4510,56 +3634,11 @@ class BrowserController(
             )
             return
         }
-        if (hint == "apps_search") {
-            Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
-            val escaped = JSONObject.quote(spokenText)
-            webView.evaluateJavascript(
-                "if(typeof window.__onAppsVoiceSearch==='function'){window.__onAppsVoiceSearch($escaped);}",
-                null
-            )
-            return
-        }
         if (hint == "welcome") {
             Toast.makeText(ctx, "🎤 \"$spokenText\"", Toast.LENGTH_SHORT).show()
             val escapedWelcome = JSONObject.quote(spokenText)
             webView.evaluateJavascript(
                 "if(typeof window.__onWelcomeVoiceResult==='function'){window.__onWelcomeVoiceResult($escapedWelcome);}",
-                null
-            )
-            return
-        }
-        if (hint == "gemini_native") {
-            Toast.makeText(ctx, "🗣️ \"$spokenText\"", Toast.LENGTH_SHORT).show()
-            val escapedPrompt = JSONObject.quote(spokenText)
-            webView.evaluateJavascript(
-                "if(typeof window.__onGeminiVoiceSpoken==='function'){window.__onGeminiVoiceSpoken($escapedPrompt);}",
-                null
-            )
-            return
-        }
-        if (hint == "gemini_web") {
-            Toast.makeText(ctx, "✨ \"$spokenText\"", Toast.LENGTH_SHORT).show()
-            val escapedPrompt = JSONObject.quote(spokenText)
-            webView.evaluateJavascript(
-                "if(typeof window.__onWebGeminiVoicePrompt==='function'){window.__onWebGeminiVoicePrompt($escapedPrompt);}",
-                null
-            )
-            return
-        }
-        if (hint == "chatgpt_native") {
-            Toast.makeText(ctx, "🗣️ \"$spokenText\"", Toast.LENGTH_SHORT).show()
-            val escapedPrompt = JSONObject.quote(spokenText)
-            webView.evaluateJavascript(
-                "if(typeof window.__onChatGptVoiceSpoken==='function'){window.__onChatGptVoiceSpoken($escapedPrompt);}",
-                null
-            )
-            return
-        }
-        if (hint == "chatgpt_web") {
-            Toast.makeText(ctx, "🤖 \"$spokenText\"", Toast.LENGTH_SHORT).show()
-            val escapedPrompt = JSONObject.quote(spokenText)
-            webView.evaluateJavascript(
-                "if(typeof window.__onWebChatGptVoicePrompt==='function'){window.__onWebChatGptVoicePrompt($escapedPrompt);}",
                 null
             )
             return
@@ -5067,204 +4146,15 @@ class BrowserController(
         }
     }
 
-    private fun buildMirrorPermissionHtml(): String {
-        val isCar = ScreenMirrorService.isCarDevice(rootView.context)
-        val localIps = ScreenMirrorService.getLocalIpAddresses()
-        val ipDisplay = if (localIps.isNotEmpty()) localIps.joinToString(" • ") else "Wi-Fi / Hotspot Bağlantısı Kontrol Ediliyor..."
-        val isSenderActive = ScreenMirrorService.isPhoneSenderActive()
-        val isSenderConnected = ScreenMirrorService.isPhoneSenderConnected()
-        val connectedCarIp = ScreenMirrorService.getConnectedCarIp()
-
-        val contentHtml = if (isCar) {
-            """
-            <div class="badge pulse">📡 Araç Ekran Alıcısı Aktif — Telefon Bekleniyor</div>
-            <h2>Telefon Ekranını Araca Yansıt</h2>
-            <p>
-                1. Telefonunuzun ve aracınızın ortak <b>Wi-Fi / Hotspot</b> ağında olduğundan emin olun.<br/>
-                2. Telefonunuzdan <b>Sensey's Browser</b> uygulamasını açıp <b>📱 Ekran Yansıt ➔ 📲 Telefon Ekranını Araca Gönder</b> butonuna basın.<br/>
-                3. Bağlantı kurulduğu anda telefonunuzun ekranı otomatik olarak bu ekranda tam ekran açılacaktır.
-            </p>
-            <div class="ip-box">
-                <span>🚗 Araç Ağ Adresi (Otomatik Bulunur):</span>
-                <strong>$ipDisplay</strong>
-            </div>
-            """.trimIndent()
-        } else {
-            val statusBadge = when {
-                isSenderConnected -> "<div class=\"badge connected\">✅ Araç Ekranına Canlı Yansıtılıyor ($connectedCarIp)</div>"
-                isSenderActive -> "<div class=\"badge pulse\">🔍 Aynı Ağdaki Araç Aranıyor...</div>"
-                else -> "<div class=\"badge\">📲 Telefon Verici Modu Hazır</div>"
-            }
-
-            val actionButtons = if (isSenderActive) {
-                """
-                <a class="action-btn danger" href="senseys://stop-phone-sender">
-                    ⏹ Ekran Yansıtmayı Durdur
-                </a>
-                """.trimIndent()
-            } else {
-                """
-                <div class="input-row">
-                    <input id="carIpInput" type="text" placeholder="Araç IP (İsteğe bağlı - Otomatik bulunur)" />
-                </div>
-                <a class="action-btn" href="javascript:void(0)" onclick="startSender()">
-                    📲 Bu Telefonun Ekranını Araca Gönder
-                </a>
-                """.trimIndent()
-            }
-
-            """
-            $statusBadge
-            <h2>Telefon Ekranını Araca Gönder</h2>
-            <p>
-                Aşağıdaki butona basıp ekran paylaşım iznini onayladığınızda, telefonunuzun ekranı
-                aynı Wi-Fi / Hotspot ağındaki aracınızın multimedya ekranında canlı olarak görünecektir.
-            </p>
-            $actionButtons
-            <script>
-                function startSender() {
-                    var ipEl = document.getElementById('carIpInput');
-                    var ip = ipEl ? ipEl.value.trim() : '';
-                    window.location.href = 'senseys://request-mirror-permission?carIp=' + encodeURIComponent(ip);
-                }
-            </script>
-            """.trimIndent()
-        }
-
-        return """
-            <!DOCTYPE html>
-            <html lang="tr">
-            <head>
-                <meta charset="UTF-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                <title>Ekran Yansıtma</title>
-                <style>
-                    * {
-                        box-sizing: border-box;
-                        margin: 0;
-                        padding: 0;
-                        user-select: none;
-                        -webkit-user-select: none;
-                    }
-                    html, body {
-                        width: 100%;
-                        min-height: 100%;
-                        overflow-x: hidden;
-                        overflow-y: auto;
-                        background: radial-gradient(circle at top, #1f1630 0%, #0f1117 75%);
-                        color: #ffffff;
-                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        padding: 16px;
-                    }
-                    .box {
-                        max-width: 640px;
-                        width: 100%;
-                        background: rgba(255, 255, 255, 0.05);
-                        border: 1px solid rgba(255, 255, 255, 0.12);
-                        border-radius: 22px;
-                        padding: 24px 22px;
-                        text-align: center;
-                        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-                    }
-                    .badge {
-                        display: inline-block;
-                        padding: 6px 14px;
-                        border-radius: 999px;
-                        background: rgba(142, 36, 170, 0.28);
-                        border: 1px solid rgba(186, 104, 200, 0.45);
-                        color: #f3e5f5;
-                        font-size: 13px;
-                        font-weight: 700;
-                        margin-bottom: 12px;
-                    }
-                    .badge.connected {
-                        background: rgba(0, 200, 83, 0.25);
-                        border-color: rgba(105, 240, 174, 0.55);
-                        color: #b9f6ca;
-                    }
-                    h2 {
-                        font-size: 21px;
-                        font-weight: 800;
-                        margin-bottom: 10px;
-                    }
-                    p {
-                        font-size: 14px;
-                        line-height: 1.5;
-                        color: #d5dcf0;
-                        margin-bottom: 16px;
-                    }
-                    .ip-box {
-                        background: rgba(0, 0, 0, 0.35);
-                        border: 1px solid rgba(255, 255, 255, 0.14);
-                        border-radius: 14px;
-                        padding: 12px 14px;
-                        font-size: 13px;
-                        color: #b0bec5;
-                        display: flex;
-                        flex-wrap: wrap;
-                        align-items: center;
-                        justify-content: center;
-                        gap: 8px;
-                    }
-                    .ip-box strong {
-                        color: #00e5ff;
-                        font-size: 16px;
-                        letter-spacing: 0.4px;
-                    }
-                    .input-row {
-                        margin-bottom: 12px;
-                    }
-                    .input-row input {
-                        width: 100%;
-                        max-width: 360px;
-                        padding: 10px 14px;
-                        border-radius: 12px;
-                        border: 1px solid rgba(255, 255, 255, 0.22);
-                        background: rgba(0, 0, 0, 0.4);
-                        color: #fff;
-                        font-size: 14px;
-                        text-align: center;
-                    }
-                    .action-btn {
-                        display: inline-block;
-                        padding: 14px 28px;
-                        border-radius: 14px;
-                        background: linear-gradient(135deg, #8e24aa, #5e35b1);
-                        color: #ffffff;
-                        font-size: 16px;
-                        font-weight: 700;
-                        text-decoration: none;
-                        box-shadow: 0 6px 18px rgba(142, 36, 170, 0.45);
-                    }
-                    .action-btn.danger {
-                        background: linear-gradient(135deg, #d32f2f, #b71c1c);
-                        box-shadow: 0 6px 18px rgba(211, 47, 47, 0.45);
-                    }
-                    .action-btn:active {
-                        transform: scale(0.97);
-                    }
-                </style>
-            </head>
-            <body>
-                <div class="box">
-                    $contentHtml
-                </div>
-            </body>
-            </html>
-        """.trimIndent()
-    }
-
     private fun buildHomeDashboardHtml(openCustomize: Boolean = false): String {
         val ctx = rootView.context
         val initialFavsJson = HomeFavoritesManager.toJsonArrayString(ctx).replace("</", "<\\/")
         val initialHomeLayoutJson = HomeFavoritesManager.buildHomeLayoutJson(ctx).replace("</", "<\\/")
+        val initialRamJson = RamMemoryManager.getRamSnapshot(ctx).toJson().toString().replace("</", "<\\/")
         val initialCustomizeFlag = if (openCustomize) "true" else "false"
         val (verName, verCode) = try {
             val pInfo = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            val vName = pInfo.versionName ?: "1.31.0"
+            val vName = pInfo.versionName ?: "1.36.0"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -5273,7 +4163,7 @@ class BrowserController(
             }
             vName to vCode
         } catch (_: Exception) {
-            "1.31.0" to 32L
+            "1.36.0" to 37L
         }
         return """
             <!DOCTYPE html>
@@ -5313,19 +4203,31 @@ class BrowserController(
                     }
                     .container {
                         width: 100%;
-                        max-width: 1040px;
+                        max-width: 1160px;
                         display: flex;
                         flex-direction: column;
                         gap: 14px;
                         flex: 1;
                         justify-content: center;
                     }
-                    /* Yatay (Araç Ekranı) Düzeni */
+                    /* Yatay (Araç Ekranı) 2 Satırlı Dinamik Düzen: 6 (3x2), 8 (4x2), 10 (5x2) */
                     .grid {
                         display: grid;
-                        grid-template-columns: repeat(6, minmax(0, 1fr));
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
                         gap: 14px;
                         width: 100%;
+                    }
+                    .grid.cols-3 {
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 14px;
+                    }
+                    .grid.cols-4 {
+                        grid-template-columns: repeat(4, minmax(0, 1fr));
+                        gap: 11px;
+                    }
+                    .grid.cols-5 {
+                        grid-template-columns: repeat(5, minmax(0, 1fr));
+                        gap: 9px;
                     }
                     .card {
                         display: flex;
@@ -5348,11 +4250,63 @@ class BrowserController(
                     .card:active {
                         transform: scale(0.97);
                     }
-                    .span-2 {
-                        grid-column: span 2;
+                    .span-full {
+                        grid-column: 1 / -1;
                     }
-                    .span-6 {
-                        grid-column: span 6;
+                    /* 8 Buton (4x2) Ölçeklendirmesi */
+                    .grid.cols-4 .card {
+                        padding: 15px 13px;
+                        min-height: 92px;
+                        gap: 11px;
+                        border-radius: 16px;
+                    }
+                    .grid.cols-4 .card-icon {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 12px;
+                        font-size: 19.5px;
+                    }
+                    .grid.cols-4 .card-title {
+                        font-size: 14.5px;
+                    }
+                    .grid.cols-4 .card-desc {
+                        font-size: 11px;
+                    }
+                    .grid.cols-4 .slot-edit-badge,
+                    .grid.cols-4 .slot-clear-badge {
+                        padding: 3px 6px;
+                        font-size: 9.5px;
+                    }
+                    /* 10 Buton (5x2) Ölçeklendirmesi */
+                    .grid.cols-5 .card {
+                        padding: 12px 10px;
+                        min-height: 82px;
+                        gap: 9px;
+                        border-radius: 14px;
+                    }
+                    .grid.cols-5 .card-icon {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 10px;
+                        font-size: 17px;
+                    }
+                    .grid.cols-5 .card-title {
+                        font-size: 13px;
+                    }
+                    .grid.cols-5 .card-desc {
+                        font-size: 10px;
+                    }
+                    .grid.cols-5 .slot-edit-badge {
+                        top: 6px;
+                        right: 6px;
+                        padding: 2px 5px;
+                        font-size: 9px;
+                    }
+                    .grid.cols-5 .slot-clear-badge {
+                        bottom: 6px;
+                        right: 6px;
+                        padding: 2px 5px;
+                        font-size: 9px;
                     }
                     .card-yt {
                         background: linear-gradient(135deg, #c62828 0%, #680909 100%);
@@ -5377,10 +4331,6 @@ class BrowserController(
                         background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
                         border-color: rgba(196, 181, 253, 0.38);
                     }
-                    .card-apps {
-                        background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 100%);
-                        border-color: rgba(147, 197, 253, 0.38);
-                    }
                     .card-weather {
                         background: linear-gradient(135deg, #0284c7 0%, #0f766e 100%);
                         border-color: rgba(125, 211, 252, 0.38);
@@ -5389,19 +4339,23 @@ class BrowserController(
                         background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
                         border-color: rgba(253, 224, 71, 0.72);
                     }
-                    .card-gemini {
-                        background: linear-gradient(135deg, #4527a0 0%, #0277bd 100%);
-                        border-color: rgba(128, 216, 255, 0.38);
-                    }
-                    .card-chatgpt {
-                        background: linear-gradient(135deg, #10a37f 0%, #065f46 100%);
-                        border-color: rgba(110, 231, 183, 0.38);
-                    }
                     .card-welcome {
                         background: linear-gradient(135deg, #00838f 0%, #004d40 100%);
                     }
                     .card-settings {
                         background: linear-gradient(135deg, #37474f 0%, #1c262b 100%);
+                    }
+                    .card-ram {
+                        background: linear-gradient(135deg, #059669 0%, #064e3b 100%);
+                        border-color: rgba(110, 231, 183, 0.42);
+                    }
+                    .card-ram.warn {
+                        background: linear-gradient(135deg, #d97706 0%, #78350f 100%);
+                        border-color: rgba(253, 224, 71, 0.55);
+                    }
+                    .card-ram.critical {
+                        background: linear-gradient(135deg, #dc2626 0%, #7f1d1d 100%);
+                        border-color: rgba(252, 165, 165, 0.65);
                     }
                     .card-custom {
                         background: linear-gradient(135deg, #3949ab 0%, #1a237e 100%);
@@ -5562,6 +4516,41 @@ class BrowserController(
                         background: linear-gradient(135deg, #00c853 0%, #009624 100%);
                         border-color: rgba(185, 246, 202, 0.65);
                         color: #ffffff;
+                    }
+                    .slot-count-group {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        padding: 4px 6px;
+                        border-radius: 12px;
+                        background: rgba(15, 23, 42, 0.75);
+                        border: 1px solid rgba(128, 216, 255, 0.35);
+                    }
+                    .slot-count-label {
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        color: #93c5fd;
+                        padding: 0 4px;
+                    }
+                    .slot-count-btn {
+                        padding: 5px 10px;
+                        border-radius: 9px;
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        background: rgba(255, 255, 255, 0.06);
+                        color: #cbd5e1;
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        cursor: pointer;
+                        transition: transform 0.1s ease, background 0.15s ease;
+                    }
+                    .slot-count-btn:active {
+                        transform: scale(0.95);
+                    }
+                    .slot-count-btn.active {
+                        background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+                        border-color: #38bdf8;
+                        color: #ffffff;
+                        box-shadow: 0 2px 10px rgba(2, 132, 199, 0.45);
                     }
 
                     /* Yuva Buton Seçici Modalı */
@@ -5804,24 +4793,6 @@ class BrowserController(
                     .fav-pill:active {
                         transform: scale(0.96);
                     }
-                    .fav-pill-gemini {
-                        background: linear-gradient(135deg, #4527a0 0%, #0277bd 100%);
-                        border-color: rgba(128, 216, 255, 0.55);
-                        box-shadow: 0 4px 14px rgba(101, 31, 255, 0.35);
-                        color: #ffffff;
-                    }
-                    .fav-pill-chatgpt {
-                        background: linear-gradient(135deg, #10a37f 0%, #065f46 100%);
-                        border-color: rgba(110, 231, 183, 0.55);
-                        box-shadow: 0 4px 14px rgba(16, 163, 127, 0.32);
-                        color: #ffffff;
-                    }
-                    .fav-pill-apps {
-                        background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 100%);
-                        border-color: rgba(147, 197, 253, 0.6);
-                        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
-                        color: #ffffff;
-                    }
                     .fav-pill-music {
                         background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
                         border-color: rgba(196, 181, 253, 0.6);
@@ -5887,8 +4858,52 @@ class BrowserController(
                         -webkit-user-select: text !important;
                     }
 
-                    /* Telefon Dik Ekran (Portrait) Uyumlu Temiz Düzen */
-                    @media (max-width: 680px) {
+                    /* Orta Boy Yatay Araç Ekranlarında (800x480 / 640dp) 2 Satır Koruması */
+                    @media (max-width: 860px) {
+                        .grid.cols-4 {
+                            gap: 9px;
+                        }
+                        .grid.cols-4 .card {
+                            padding: 12px 10px;
+                            min-height: 84px;
+                            gap: 8px;
+                        }
+                        .grid.cols-4 .card-icon {
+                            width: 34px;
+                            height: 34px;
+                            font-size: 17px;
+                        }
+                        .grid.cols-4 .card-title {
+                            font-size: 13px;
+                        }
+                        .grid.cols-4 .card-desc {
+                            font-size: 10px;
+                        }
+                        .grid.cols-5 {
+                            gap: 7px;
+                        }
+                        .grid.cols-5 .card {
+                            padding: 10px 7px;
+                            min-height: 76px;
+                            gap: 7px;
+                            border-radius: 12px;
+                        }
+                        .grid.cols-5 .card-icon {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 8px;
+                            font-size: 15px;
+                        }
+                        .grid.cols-5 .card-title {
+                            font-size: 11.5px;
+                        }
+                        .grid.cols-5 .card-desc {
+                            font-size: 9.5px;
+                        }
+                    }
+
+                    /* Yalnızca Telefon Dik Ekran (Portrait) Uyumlu Düzen — Araç Yatay Ekranları Daima 2 Satır Kalır */
+                    @media (max-width: 520px) and (orientation: portrait) {
                         body {
                             justify-content: flex-start;
                             padding: 14px 12px 24px 12px;
@@ -5896,29 +4911,33 @@ class BrowserController(
                         .container {
                             justify-content: flex-start;
                         }
-                        .grid {
+                        .grid,
+                        .grid.cols-3,
+                        .grid.cols-4,
+                        .grid.cols-5 {
                             grid-template-columns: repeat(2, minmax(0, 1fr));
                             gap: 10px;
                         }
-                        .span-2 {
-                            grid-column: span 1;
+                        .span-full {
+                            grid-column: 1 / -1;
                         }
-                        .span-6 {
-                            grid-column: span 2;
-                        }
-                        .card {
+                        .card,
+                        .grid.cols-4 .card,
+                        .grid.cols-5 .card {
                             flex-direction: column;
                             align-items: flex-start;
                             justify-content: center;
-                            padding: 16px 14px;
-                            min-height: 112px;
-                            gap: 10px;
+                            padding: 14px 12px;
+                            min-height: 102px;
+                            gap: 8px;
                         }
                         .card-empty-slot {
                             display: none;
                         }
-                        .card-title {
-                            font-size: 15px;
+                        .card-title,
+                        .grid.cols-4 .card-title,
+                        .grid.cols-5 .card-title {
+                            font-size: 14.5px;
                         }
                         .slot-options-grid {
                             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5937,9 +4956,15 @@ class BrowserController(
                     <div id="homeCustomizeToolbar" class="customize-toolbar">
                         <div class="customize-toolbar-info">
                             <div class="customize-toolbar-title">🎨 Ana Ekran Özelleştirme Modu</div>
-                            <div class="customize-toolbar-sub">Değiştirmek veya boş bırakmak istediğiniz ana butona dokunun.</div>
+                            <div class="customize-toolbar-sub">Buton sayısını (6 • 8 • 10) seçin veya değiştirmek istediğiniz yuvaya dokunun.</div>
                         </div>
                         <div class="customize-toolbar-actions">
+                            <div class="slot-count-group">
+                                <span class="slot-count-label">🔢 Buton Sayısı:</span>
+                                <button id="btnSlotCount6" type="button" class="slot-count-btn active" onclick="changeHomeSlotCount(6)">6 (3×2)</button>
+                                <button id="btnSlotCount8" type="button" class="slot-count-btn" onclick="changeHomeSlotCount(8)">8 (4×2)</button>
+                                <button id="btnSlotCount10" type="button" class="slot-count-btn" onclick="changeHomeSlotCount(10)">10 (5×2)</button>
+                            </div>
                             <button id="btnToggleFavBarVisibility" type="button" class="cust-btn cust-btn-fav-on" onclick="toggleFavoritesBarVisibility()">
                                 ⭐ Alt Favoriler: Açık
                             </button>
@@ -5952,8 +4977,8 @@ class BrowserController(
                         </div>
                     </div>
 
-                    <!-- 6 ANA BUTON IZGARASI (DİNAMİK) -->
-                    <div id="homeMainGrid" class="grid"></div>
+                    <!-- ANA BUTON IZGARASI (2 SATIR: 6=3x2, 8=4x2, 10=5x2 DİNAMİK) -->
+                    <div id="homeMainGrid" class="grid cols-3"></div>
 
                     <!-- HIZLI FAVORİLER VE GEMINI SESLİ YAPAY ZEKA ÇUBUĞU -->
                     <div id="favBarWrap" class="fav-bar-wrap">
@@ -6013,6 +5038,7 @@ class BrowserController(
 
                     <div class="home-version-footer">
                         <span>Sensey's Auto Browser v$verName (Build $verCode)</span>
+                        <span id="footerSlotCountBtn" class="footer-action-link" onclick="cycleHomeSlotCountQuick()">🔢 6 Buton (3×2)</span>
                         <span class="footer-action-link" onclick="toggleHomeCustomizeMode()">🎨 Ana Ekranı Özelleştir</span>
                         <span id="footerResetDefaultBtn" class="footer-action-link" style="display:none; color:#fca5a5; border-color:rgba(252,165,165,0.35);" onclick="resetHomeToDefaultLayout()">🔄 Varsayılan Görünüm</span>
                     </div>
@@ -6041,6 +5067,9 @@ class BrowserController(
                 <script>
                     var homeFavs = $initialFavsJson;
                     var homeLayout = $initialHomeLayoutJson;
+                    var liveRamState = $initialRamJson;
+                    var ramCleanUiState = 'idle';
+                    var ramLastDoneMsg = '';
                     var homeCustomizeMode = $initialCustomizeFlag;
                     var activeSlotIndex = 0;
                     var favEditMode = false;
@@ -6048,8 +5077,8 @@ class BrowserController(
 
                     var SLOT_CATALOG = [
                         { type: 'empty', title: 'Boş Bırak', desc: 'Bu yuvada buton gösterme', icon: '⬜', cls: 'card-customize-empty' },
+                        { type: 'ram_boost', title: 'RAM & Önbellek', desc: 'Belleği rahatlat ve hızlandır', icon: '⚡', cls: 'card-ram', action: 'ram_boost' },
                         { type: 'music', title: 'Müzik Çalar', desc: 'Telefondaki müzikler & klasörler', icon: '🎶', cls: 'card-music', href: 'senseys://music' },
-                        { type: 'apps', title: 'Telefon Uygulamaları', desc: 'Uygulamaları ekranda aç', icon: '📱', cls: 'card-apps', href: 'senseys://apps' },
                         { type: 'weather_brief', title: 'Hava & Gün Özeti', desc: 'Güncel hava ve gün özeti oku', icon: '🌤️', cls: 'card-weather', action: 'weather_briefing' },
                         { type: 'youtube', title: 'YouTube', desc: 'Tam ekran reklamsız video', icon: '▶', cls: 'card-yt', href: '$URL_YOUTUBE' },
                         { type: 'ytmusic', title: 'YouTube Music', desc: 'Kesintisiz müzik keyfi', icon: '🎵', cls: 'card-ytm', href: '$URL_YOUTUBE_MUSIC' },
@@ -6057,8 +5086,6 @@ class BrowserController(
                         { type: 'livetv', title: 'Canlı TV & IPTV', desc: 'Ulusal • Spor • Haber • M3U', icon: '📺', cls: 'card-tv', href: 'senseys://livetv' },
                         { type: 'radio', title: 'Online Radyo', desc: 'Canlı Türkçe & Dünya radyoları', icon: '📻', cls: 'card-radio', href: 'senseys://radio' },
                         { type: 'senseys', title: 'SENSEYS', desc: 'Web sitem & sosyal medya', icon: '🎧', cls: 'card-senseys', action: 'senseys_socials' },
-                        { type: 'gemini', title: 'Gemini Sesli AI', desc: 'Eller serbest yapay zeka', icon: '✨', cls: 'card-gemini', href: 'senseys://gemini' },
-                        { type: 'chatgpt', title: 'ChatGPT Sesli AI', desc: 'Sesli yapay zeka sohbeti', icon: '🤖', cls: 'card-chatgpt', href: 'senseys://chatgpt' },
                         { type: 'welcome', title: 'Karşılama Mesajı', desc: 'Akıllı karşılama ayarları', icon: '👋', cls: 'card-welcome', href: 'senseys://welcome' },
                         { type: 'settings', title: 'Ayarlar', desc: 'Android Auto & sistem ayarları', icon: '⚙️', cls: 'card-settings', href: 'senseys://settings' },
                         { type: 'google', title: 'Google Arama', desc: 'Web üzerinde hızlı arama', icon: '🌐', cls: 'card-google', href: 'https://www.google.com' }
@@ -6104,6 +5131,75 @@ class BrowserController(
                             if (desc) desc.textContent = 'Dokun ve istediğini söyle';
                         }
                     };
+
+                    window.triggerHomeRamBoost = function() {
+                        if (ramCleanUiState === 'cleaning') return;
+                        ramCleanUiState = 'cleaning';
+                        updateHomeRamUi();
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.triggerRamClean === 'function') {
+                            window.SenseysGeminiBridge.triggerRamClean();
+                        }
+                    };
+
+                    window.__onLiveRamUpdate = function(rawJson) {
+                        try {
+                            liveRamState = (typeof rawJson === 'string') ? JSON.parse(rawJson) : rawJson;
+                        } catch (e) {}
+                        if (ramCleanUiState === 'idle') {
+                            updateHomeRamUi();
+                        }
+                    };
+
+                    window.__onRamCleanState = function(st, rawResultJson) {
+                        if (st === 'cleaning') {
+                            ramCleanUiState = 'cleaning';
+                            updateHomeRamUi();
+                            return;
+                        }
+                        if (st === 'done') {
+                            var resObj = null;
+                            try {
+                                resObj = (typeof rawResultJson === 'string') ? JSON.parse(rawResultJson) : rawResultJson;
+                            } catch (e) {}
+                            if (resObj && resObj.after) {
+                                liveRamState = resObj.after;
+                            }
+                            var freed = (resObj && resObj.effectiveFreedMb > 0) ? (' (+' + resObj.effectiveFreedMb + ' MB Açıldı)') : '';
+                            ramLastDoneMsg = '✅ Temizlendi!' + freed;
+                            ramCleanUiState = 'done';
+                            updateHomeRamUi();
+                            setTimeout(function() {
+                                ramCleanUiState = 'idle';
+                                updateHomeRamUi();
+                            }, 2400);
+                        }
+                    };
+
+                    function updateHomeRamUi() {
+                        var s = liveRamState || {};
+                        var pct = s.usedPercent || 50;
+                        var usedGb = s.usedGbText || '--';
+                        var totalGb = s.totalGbText || '--';
+                        var availMb = (typeof s.availMb === 'number') ? s.availMb : '--';
+                        var lvl = s.statusLevel || 'good';
+
+                        var mainRamCard = document.getElementById('mainRamBoostCard');
+                        var mainRamTitle = document.getElementById('mainRamBoostTitle');
+                        var mainRamDesc = document.getElementById('mainRamBoostDesc');
+                        if (mainRamCard && !homeCustomizeMode) {
+                            mainRamCard.className = 'card card-ram' + (lvl === 'critical' ? ' critical' : (lvl === 'warn' ? ' warn' : ''));
+                            if (ramCleanUiState === 'cleaning') {
+                                if (mainRamTitle) mainRamTitle.textContent = 'Temizleniyor...';
+                                if (mainRamDesc) mainRamDesc.textContent = 'Önbellek ve bellek rahatlatılıyor';
+                            } else if (ramCleanUiState === 'done') {
+                                if (mainRamTitle) mainRamTitle.textContent = ramLastDoneMsg || 'Bellek Rahatlatıldı!';
+                                if (mainRamDesc) mainRamDesc.textContent = 'Boş RAM: ' + availMb + ' MB (%' + pct + ' dolu)';
+                            } else {
+                                if (mainRamTitle) mainRamTitle.textContent = 'RAM & Önbellek (%' + pct + ')';
+                                if (mainRamDesc) mainRamDesc.textContent = usedGb + '/' + totalGb + ' GB • Boş: ' + availMb + ' MB • Temizle';
+                            }
+                        }
+                    }
 
                     window.triggerHomeWeatherBriefing = function() {
                         if (!window.SenseysWelcomeBridge || typeof window.SenseysWelcomeBridge.toggleLiveBriefingFromHome !== 'function') {
@@ -6180,24 +5276,68 @@ class BrowserController(
                         return cat;
                     }
 
+                    function getActiveSlotCount() {
+                        var c = (homeLayout && typeof homeLayout.slotCount === 'number') ? homeLayout.slotCount : 6;
+                        return (c === 8 || c === 10) ? c : 6;
+                    }
+
+                    window.changeHomeSlotCount = function(nextCount) {
+                        var normalized = (nextCount === 8 || nextCount === 10) ? nextCount : 6;
+                        if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setHomeSlotCount === 'function') {
+                            homeLayout = JSON.parse(window.SenseysGeminiBridge.setHomeSlotCount(normalized));
+                        } else {
+                            if (!homeLayout) homeLayout = {};
+                            homeLayout.slotCount = normalized;
+                        }
+                        renderHomeLayout();
+                    };
+
+                    window.cycleHomeSlotCountQuick = function() {
+                        var cur = getActiveSlotCount();
+                        var next = (cur === 6) ? 8 : ((cur === 8) ? 10 : 6);
+                        window.changeHomeSlotCount(next);
+                    };
+
                     function renderHomeLayout() {
                         var grid = document.getElementById('homeMainGrid');
                         var toolbar = document.getElementById('homeCustomizeToolbar');
                         var favWrap = document.getElementById('favBarWrap');
                         var favToggleBtn = document.getElementById('btnToggleFavBarVisibility');
                         var footerResetBtn = document.getElementById('footerResetDefaultBtn');
+                        var footerCountBtn = document.getElementById('footerSlotCountBtn');
                         if (!grid) return;
 
-                        var slots = (homeLayout && homeLayout.slots && homeLayout.slots.length === 6)
-                            ? homeLayout.slots
-                            : [
-                                { type: 'youtube' },
-                                { type: 'ytmusic' },
-                                { type: 'assistant' },
-                                { type: 'livetv' },
-                                { type: 'radio' },
-                                { type: 'senseys' }
-                            ];
+                        var slotCount = getActiveSlotCount();
+                        var colsPerRow = slotCount / 2;
+                        grid.className = 'grid cols-' + colsPerRow;
+
+                        var btn6 = document.getElementById('btnSlotCount6');
+                        var btn8 = document.getElementById('btnSlotCount8');
+                        var btn10 = document.getElementById('btnSlotCount10');
+                        if (btn6) btn6.classList.toggle('active', slotCount === 6);
+                        if (btn8) btn8.classList.toggle('active', slotCount === 8);
+                        if (btn10) btn10.classList.toggle('active', slotCount === 10);
+                        if (footerCountBtn) {
+                            footerCountBtn.textContent = '🔢 ' + slotCount + ' Buton (' + colsPerRow + '×2)';
+                        }
+
+                        var defaultFallbackSlots = [
+                            { type: 'youtube' },
+                            { type: 'ytmusic' },
+                            { type: 'assistant' },
+                            { type: 'livetv' },
+                            { type: 'radio' },
+                            { type: 'senseys' },
+                            { type: 'music' },
+                            { type: 'weather_brief' },
+                            { type: 'ram_boost' },
+                            { type: 'settings' }
+                        ];
+                        var rawSlots = (homeLayout && Array.isArray(homeLayout.slots)) ? homeLayout.slots : [];
+                        var slots = [];
+                        for (var k = 0; k < slotCount; k++) {
+                            slots.push(rawSlots[k] || defaultFallbackSlots[k] || { type: 'empty' });
+                        }
 
                         var showFavs = !(homeLayout && homeLayout.showFavoritesBar === false);
                         var isDefault = !!(homeLayout && homeLayout.isDefault);
@@ -6222,7 +5362,7 @@ class BrowserController(
                         }
 
                         var hasSenseysSlot = false;
-                        for (var sIdx = 0; sIdx < 6; sIdx++) {
+                        for (var sIdx = 0; sIdx < slotCount; sIdx++) {
                             if (slots[sIdx] && slots[sIdx].type === 'senseys') {
                                 hasSenseysSlot = true;
                             }
@@ -6232,17 +5372,25 @@ class BrowserController(
                             if (sBar) sBar.classList.remove('active');
                         }
 
-                        var topRowEmpty = (!slots[0] || slots[0].type === 'empty') &&
-                            (!slots[1] || slots[1].type === 'empty') &&
-                            (!slots[2] || slots[2].type === 'empty');
-                        var botRowEmpty = (!slots[3] || slots[3].type === 'empty') &&
-                            (!slots[4] || slots[4].type === 'empty') &&
-                            (!slots[5] || slots[5].type === 'empty');
+                        var topRowEmpty = true;
+                        for (var tIdx = 0; tIdx < colsPerRow; tIdx++) {
+                            if (slots[tIdx] && slots[tIdx].type && slots[tIdx].type !== 'empty') {
+                                topRowEmpty = false;
+                                break;
+                            }
+                        }
+                        var botRowEmpty = true;
+                        for (var bIdx = colsPerRow; bIdx < slotCount; bIdx++) {
+                            if (slots[bIdx] && slots[bIdx].type && slots[bIdx].type !== 'empty') {
+                                botRowEmpty = false;
+                                break;
+                            }
+                        }
                         var allEmpty = topRowEmpty && botRowEmpty;
 
                         if (!homeCustomizeMode && allEmpty) {
                             grid.innerHTML =
-                                '<div class="card span-6 card-customize-empty" onclick="toggleHomeCustomizeMode(true)" style="min-height:90px;">' +
+                                '<div class="card span-full card-customize-empty" onclick="toggleHomeCustomizeMode(true)" style="min-height:90px;">' +
                                 '<div class="card-info" style="align-items:center; text-align:center;">' +
                                 '<div class="card-title" style="color:#cbd5e1;">Ana butonlar boş bırakıldı</div>' +
                                 '<div class="card-desc">Buton atamak veya varsayılan görünüme dönmek için dokunun (🎨 Özelleştir)</div>' +
@@ -6252,25 +5400,26 @@ class BrowserController(
 
                         var assistantIdAssigned = false;
                         var weatherIdAssigned = false;
+                        var ramCardIdAssigned = false;
                         var html = '';
 
-                        for (var i = 0; i < 6; i++) {
+                        for (var i = 0; i < slotCount; i++) {
                             if (!homeCustomizeMode) {
-                                if (topRowEmpty && i < 3) continue;
-                                if (botRowEmpty && i >= 3) continue;
+                                if (topRowEmpty && i < colsPerRow) continue;
+                                if (botRowEmpty && i >= colsPerRow) continue;
                             }
                             var info = resolveSlotDisplay(slots[i]);
                             if (homeCustomizeMode) {
                                 if (info.type === 'empty') {
-                                    html += '<div class="card span-2 card-customize-empty" onclick="openSlotPicker(' + i + ')">' +
+                                    html += '<div class="card card-customize-empty" onclick="openSlotPicker(' + i + ')">' +
                                         '<div class="card-icon" style="background:rgba(148,163,184,0.14);">➕</div>' +
                                         '<div class="card-info">' +
                                         '<div class="card-title" style="color:#e2e8f0;">Yuva #' + (i + 1) + ' (Boş)</div>' +
-                                        '<div class="card-desc">Buton atamak için dokunun</div>' +
+                                        '<div class="card-desc">Atamak için dokunun</div>' +
                                         '</div>' +
                                         '</div>';
                                 } else {
-                                    html += '<div class="card span-2 ' + escFavHtml(info.cls) + ' card-customize-editable" onclick="openSlotPicker(' + i + ')">' +
+                                    html += '<div class="card ' + escFavHtml(info.cls) + ' card-customize-editable" onclick="openSlotPicker(' + i + ')">' +
                                         '<span class="slot-edit-badge">✏️ Değiştir</span>' +
                                         '<span class="slot-clear-badge" onclick="clearSlotDirect(event, ' + i + ')">⬜ Boş</span>' +
                                         '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
@@ -6282,10 +5431,10 @@ class BrowserController(
                                 }
                             } else {
                                 if (info.type === 'empty') {
-                                    html += '<div class="card span-2 card-empty-slot"></div>';
+                                    html += '<div class="card card-empty-slot"></div>';
                                 } else if (info.type === 'assistant' && !assistantIdAssigned) {
                                     assistantIdAssigned = true;
-                                    html += '<a id="assistantCard" class="card span-2 ' + escFavHtml(info.cls) + '" href="senseys://assistant">' +
+                                    html += '<a id="assistantCard" class="card ' + escFavHtml(info.cls) + '" href="senseys://assistant">' +
                                         '<div id="assistantCardIcon" class="card-icon">' + escFavHtml(info.icon) + '</div>' +
                                         '<div class="card-info">' +
                                         '<div id="assistantCardTitle" class="card-title">' + escFavHtml(info.title) + '</div>' +
@@ -6297,21 +5446,32 @@ class BrowserController(
                                     var wTitleId = !weatherIdAssigned ? ' id="mainWeatherBriefTitle"' : '';
                                     var wDescId = !weatherIdAssigned ? ' id="mainWeatherBriefDesc"' : '';
                                     weatherIdAssigned = true;
-                                    html += '<a' + wCardId + ' class="card span-2 ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="triggerHomeWeatherBriefing()">' +
+                                    html += '<a' + wCardId + ' class="card ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="triggerHomeWeatherBriefing()">' +
                                         '<div' + wIconId + ' class="card-icon">' + escFavHtml(info.icon) + '</div>' +
                                         '<div class="card-info">' +
                                         '<div' + wTitleId + ' class="card-title">' + escFavHtml(info.title) + '</div>' +
                                         '<div' + wDescId + ' class="card-desc">' + escFavHtml(info.desc) + '</div>' +
                                         '</div></a>';
+                                } else if (info.action === 'ram_boost') {
+                                    var rCardId = !ramCardIdAssigned ? ' id="mainRamBoostCard"' : '';
+                                    var rTitleId = !ramCardIdAssigned ? ' id="mainRamBoostTitle"' : '';
+                                    var rDescId = !ramCardIdAssigned ? ' id="mainRamBoostDesc"' : '';
+                                    ramCardIdAssigned = true;
+                                    html += '<a' + rCardId + ' class="card ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="triggerHomeRamBoost()">' +
+                                        '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
+                                        '<div class="card-info">' +
+                                        '<div' + rTitleId + ' class="card-title">' + escFavHtml(info.title) + '</div>' +
+                                        '<div' + rDescId + ' class="card-desc">' + escFavHtml(info.desc) + '</div>' +
+                                        '</div></a>';
                                 } else if (info.action === 'senseys_socials') {
-                                    html += '<a class="card span-2 ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="toggleSenseysSocials()">' +
+                                    html += '<a class="card ' + escFavHtml(info.cls) + '" href="javascript:void(0)" onclick="toggleSenseysSocials()">' +
                                         '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
                                         '<div class="card-info">' +
                                         '<div class="card-title">' + escFavHtml(info.title) + '</div>' +
                                         '<div class="card-desc">' + escFavHtml(info.desc) + '</div>' +
                                         '</div></a>';
                                 } else {
-                                    html += '<a class="card span-2 ' + escFavHtml(info.cls) + '" href="' + escFavHtml(info.href) + '">' +
+                                    html += '<a class="card ' + escFavHtml(info.cls) + '" href="' + escFavHtml(info.href) + '">' +
                                         '<div class="card-icon">' + escFavHtml(info.icon) + '</div>' +
                                         '<div class="card-info">' +
                                         '<div class="card-title">' + escFavHtml(info.title) + '</div>' +
@@ -6323,6 +5483,7 @@ class BrowserController(
 
                         grid.innerHTML = html;
                         updateHomeBriefingPillUi();
+                        updateHomeRamUi();
                     }
 
                     window.toggleHomeCustomizeMode = function(forceState) {
@@ -6437,15 +5598,6 @@ class BrowserController(
                             '</span>' +
                             '<a class="fav-pill fav-pill-music" href="senseys://music">' +
                             '<span>🎵</span><span>Müzik Çalar</span>' +
-                            '</a>' +
-                            '<a class="fav-pill fav-pill-apps" href="senseys://apps">' +
-                            '<span>📱</span><span>Telefon Uygulamaları</span>' +
-                            '</a>' +
-                            '<a class="fav-pill fav-pill-gemini" href="senseys://gemini">' +
-                            '<span>✨</span><span>Gemini Sesli AI</span>' +
-                            '</a>' +
-                            '<a class="fav-pill fav-pill-chatgpt" href="senseys://chatgpt">' +
-                            '<span>🤖</span><span>ChatGPT Sesli AI</span>' +
                             '</a>';
 
                         for (var i = 0; i < homeFavs.length; i++) {
@@ -6543,10 +5695,14 @@ class BrowserController(
                                 if (typeof window.SenseysGeminiBridge.getHomeLayoutJson === 'function') {
                                     homeLayout = JSON.parse(window.SenseysGeminiBridge.getHomeLayoutJson());
                                 }
+                                if (typeof window.SenseysGeminiBridge.getRamStatusJson === 'function') {
+                                    liveRamState = JSON.parse(window.SenseysGeminiBridge.getRamStatusJson());
+                                }
                             }
                         } catch (e) {}
                         renderHomeLayout();
                         renderHomeFavorites();
+                        updateHomeRamUi();
                     })();
                 </script>
             </body>
@@ -6609,14 +5765,6 @@ class BrowserController(
         } else {
             """<span class="switch off"><span class="knob"></span></span>"""
         }
-
-        val initialEqJson = JSONObject().apply {
-            put("enabled", SoundEqualizerManager.isEnabled(ctx))
-            put("presetId", SoundEqualizerManager.getCurrentPresetId(ctx))
-            val bArr = org.json.JSONArray()
-            for (b in SoundEqualizerManager.getBandsDb(ctx)) bArr.put(b)
-            put("bands", bArr)
-        }.toString().replace("</", "<\\/")
 
         val savedVideoPref = ctx.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
             .getString("video_pref_selected_ui", null) ?: getVideoFitMode()
@@ -6716,69 +5864,6 @@ class BrowserController(
                         font-size: 11.5px;
                         color: #94a3b8;
                         margin-top: 2px;
-                    }
-                    .eq-presets-grid {
-                        display: grid;
-                        grid-template-columns: repeat(6, minmax(0, 1fr));
-                        gap: 8px;
-                    }
-                    .eq-preset-btn {
-                        padding: 11px 8px;
-                        border-radius: 12px;
-                        border: 1px solid rgba(255, 255, 255, 0.14);
-                        background: rgba(255, 255, 255, 0.06);
-                        color: #f8fafc;
-                        font-size: 12.5px;
-                        font-weight: 800;
-                        cursor: pointer;
-                        text-align: center;
-                        white-space: nowrap;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                    }
-                    .eq-preset-btn:active {
-                        transform: scale(0.96);
-                    }
-                    .eq-preset-btn.active {
-                        background: linear-gradient(135deg, #00897b 0%, #00695c 100%);
-                        border-color: #64ffda;
-                        color: #ffffff;
-                    }
-                    .eq-preset-btn.active-bass {
-                        background: linear-gradient(135deg, #ff6d00 0%, #d84315 100%);
-                        border-color: #ffd180;
-                        color: #ffffff;
-                    }
-                    .eq-band-row {
-                        display: flex;
-                        align-items: center;
-                        gap: 12px;
-                        padding: 8px 12px;
-                        border-radius: 12px;
-                        background: rgba(255, 255, 255, 0.04);
-                    }
-                    .eq-band-label {
-                        width: 86px;
-                        font-size: 12.5px;
-                        font-weight: 800;
-                        color: #cbd5e1;
-                        flex-shrink: 0;
-                    }
-                    .eq-band-slider {
-                        flex: 1;
-                        min-width: 0;
-                        height: 8px;
-                        accent-color: #00e5ff;
-                        cursor: pointer;
-                    }
-                    .eq-band-val {
-                        width: 56px;
-                        text-align: right;
-                        font-size: 12.5px;
-                        font-weight: 900;
-                        color: #ffd54f;
-                        font-variant-numeric: tabular-nums;
-                        flex-shrink: 0;
                     }
                     .video-modes-grid {
                         display: grid;
@@ -7028,63 +6113,13 @@ class BrowserController(
                             <a class="home-back-btn" href="senseys://home">🏠 Ana Ekran</a>
                             <div>
                                 <div class="top-title">⚙️ Tüm Ayarlar &amp; Kontrol Merkezi</div>
-                                <div class="top-sub">Ekolayzer • Video Ekran Oranı • Ana Ekran Görünümü • Karşılama • Android Auto</div>
+                                <div class="top-sub">Video Ekran Oranı • Ana Ekran Görünümü (6/8/10 Buton) • Karşılama • Android Auto</div>
                             </div>
                         </div>
                         $visibilityBadge
                     </div>
 
-                    <!-- SANDVİÇ MENÜ 1: 5-BANT SES EKOLAYZER & SÜPER BASS -->
-                    <div class="section" style="border-color: rgba(255, 145, 0, 0.4); background: linear-gradient(135deg, rgba(62, 30, 18, 0.42) 0%, rgba(21, 27, 40, 0.94) 100%);">
-                        <div class="section-header">
-                            <div>
-                                <div class="section-title" style="color: #ffd180;">🎛️ Ses Ekolayzer &amp; Süper Bass</div>
-                                <div id="fsEqSubtitle" class="section-desc" style="margin-top:3px;">Aktif şablon ve 5 bant donanım ses filtresi</div>
-                            </div>
-                            <button id="fsEqToggleBtn" type="button" class="btn" style="padding:9px 16px; min-width:110px;" onclick="fsToggleEq()">
-                                KAPALI ○
-                            </button>
-                        </div>
-
-                        <div class="eq-presets-grid">
-                            <button id="fsEqPreset_super_bass" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('super_bass')">🔥 Süper Bass</button>
-                            <button id="fsEqPreset_pop" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('pop')">🎵 Pop</button>
-                            <button id="fsEqPreset_rock" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('rock')">🎸 Rock</button>
-                            <button id="fsEqPreset_vocal" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('vocal')">🎙️ Vokal</button>
-                            <button id="fsEqPreset_cinema" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('cinema')">🎬 Sinema</button>
-                            <button id="fsEqPreset_flat" type="button" class="eq-preset-btn" onclick="fsSelectEqPreset('flat')">⚖️ Düz</button>
-                        </div>
-
-                        <div style="display:flex; flex-direction:column; gap:7px;">
-                            <div class="eq-band-row">
-                                <span class="eq-band-label">Bas 60Hz</span>
-                                <input id="fsEqBand_0" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="10" oninput="fsOnBandInput(0, this.value)" />
-                                <span id="fsEqVal_0" class="eq-band-val">+10 dB</span>
-                            </div>
-                            <div class="eq-band-row">
-                                <span class="eq-band-label">Alt 230Hz</span>
-                                <input id="fsEqBand_1" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="7" oninput="fsOnBandInput(1, this.value)" />
-                                <span id="fsEqVal_1" class="eq-band-val">+7 dB</span>
-                            </div>
-                            <div class="eq-band-row">
-                                <span class="eq-band-label">Orta 910Hz</span>
-                                <input id="fsEqBand_2" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="0" oninput="fsOnBandInput(2, this.value)" />
-                                <span id="fsEqVal_2" class="eq-band-val">0 dB</span>
-                            </div>
-                            <div class="eq-band-row">
-                                <span class="eq-band-label">Üst 3.6kHz</span>
-                                <input id="fsEqBand_3" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="2" oninput="fsOnBandInput(3, this.value)" />
-                                <span id="fsEqVal_3" class="eq-band-val">+2 dB</span>
-                            </div>
-                            <div class="eq-band-row">
-                                <span class="eq-band-label">Tiz 14kHz</span>
-                                <input id="fsEqBand_4" type="range" class="eq-band-slider" min="-10" max="10" step="1" value="4" oninput="fsOnBandInput(4, this.value)" />
-                                <span id="fsEqVal_4" class="eq-band-val">+4 dB</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- SANDVİÇ MENÜ 2: VİDEO EKRAN BOYUTU & ORAN SEÇENEKLERİ -->
+                    <!-- VİDEO EKRAN BOYUTU & ORAN SEÇENEKLERİ -->
                     <div class="section">
                         <div class="section-header">
                             <div class="section-title">📺 Video Ekran Boyutu &amp; Oran Seçenekleri</div>
@@ -7145,14 +6180,10 @@ class BrowserController(
                             <a class="quick-mod-link" style="background:rgba(173,20,87,0.35); border-color:rgba(244,114,182,0.4);" href="$URL_YOUTUBE_MUSIC"><span>🎵 YouTube Music</span></a>
                             <a class="quick-mod-link" style="background:rgba(21,101,192,0.35); border-color:rgba(147,197,253,0.4);" href="senseys://assistant"><span>🎙️ Sesli Asistan</span></a>
                             <a class="quick-mod-link" style="background:rgba(124,58,237,0.35); border-color:rgba(196,181,253,0.4);" href="senseys://music"><span>🎶 Müzik Çalar</span></a>
-                            <a class="quick-mod-link" style="background:rgba(30,64,175,0.35); border-color:rgba(147,197,253,0.4);" href="senseys://apps"><span>📱 Telefon Uygulamaları</span></a>
                             <a class="quick-mod-link" style="background:rgba(0,105,92,0.35); border-color:rgba(94,234,212,0.4);" href="senseys://livetv"><span>📺 Canlı TV &amp; IPTV</span></a>
                             <a class="quick-mod-link" style="background:rgba(230,81,0,0.35); border-color:rgba(253,186,116,0.4);" href="senseys://radio"><span>📻 Online Radyo</span></a>
-                            <a class="quick-mod-link" style="background:rgba(69,39,160,0.35); border-color:rgba(196,181,253,0.4);" href="senseys://gemini"><span>✨ Gemini Sesli AI</span></a>
-                            <a class="quick-mod-link" style="background:rgba(14,124,97,0.35); border-color:rgba(110,231,183,0.4);" href="senseys://chatgpt"><span>🤖 ChatGPT Sesli AI</span></a>
                             <a class="quick-mod-link" style="background:rgba(106,27,154,0.35); border-color:rgba(216,180,254,0.4);" href="senseys://welcome"><span>👋 Karşılama Ayarları</span></a>
                             <a class="quick-mod-link" href="https://www.google.com"><span>🌐 Google Arama</span></a>
-                            <a class="quick-mod-link" style="background:rgba(37,99,235,0.28); border-color:rgba(147,197,253,0.45);" href="senseys://home"><span>🏠 Ana Ekrana Dön</span></a>
                         </div>
                     </div>
 
@@ -7514,94 +6545,9 @@ class BrowserController(
                             window.saveSettingsWelcomeTemplate(true);
                         };
 
-                        /* Tam Ekran Ekolayzer, Video Oranı ve Ana Ekran Kontrolleri */
-                        var fsEqState = $initialEqJson;
+                        /* Video Oranı ve Ana Ekran Kontrolleri */
                         var fsVideoFit = $initialVideoFitQuoted;
                         var fsHomeLayout = $initialHomeLayoutJson;
-
-                        function fmtDb(v) {
-                            var n = parseInt(v, 10) || 0;
-                            return (n > 0 ? '+' + n : '' + n) + ' dB';
-                        }
-
-                        function renderFsEq() {
-                            if (!fsEqState) return;
-                            var en = !!fsEqState.enabled;
-                            var pId = fsEqState.presetId || 'super_bass';
-                            var tBtn = document.getElementById('fsEqToggleBtn');
-                            var subEl = document.getElementById('fsEqSubtitle');
-                            if (tBtn) {
-                                tBtn.textContent = en ? 'AÇIK ●' : 'KAPALI ○';
-                                tBtn.style.background = en ? 'linear-gradient(135deg, #00c853 0%, #009624 100%)' : 'rgba(55, 71, 79, 0.85)';
-                                tBtn.style.borderColor = en ? 'rgba(185, 246, 202, 0.65)' : 'rgba(255, 255, 255, 0.16)';
-                            }
-                            var pNames = {
-                                'super_bass': '🔥 Süper Bass',
-                                'pop': '🎵 Pop',
-                                'rock': '🎸 Rock',
-                                'vocal': '🎙️ Vokal',
-                                'cinema': '🎬 Sinema',
-                                'flat': '⚖️ Düz (0 dB)'
-                            };
-                            var pTitle = pNames[pId] || '✍️ Manuel (Özel)';
-                            if (subEl) {
-                                subEl.textContent = en ? ('Aktif Şablon: ' + pTitle) : ('Ekolayzer Kapalı (' + pTitle + ')');
-                                subEl.style.color = en ? '#69f0ae' : '#94a3b8';
-                            }
-                            var pKeys = ['super_bass', 'pop', 'rock', 'vocal', 'cinema', 'flat'];
-                            for (var i = 0; i < pKeys.length; i++) {
-                                var k = pKeys[i];
-                                var el = document.getElementById('fsEqPreset_' + k);
-                                if (!el) continue;
-                                el.className = 'eq-preset-btn' + (pId === k ? (k === 'super_bass' ? ' active-bass' : ' active') : '');
-                            }
-                            var bands = fsEqState.bands || [0, 0, 0, 0, 0];
-                            for (var b = 0; b < 5; b++) {
-                                var dbVal = bands[b] || 0;
-                                var sl = document.getElementById('fsEqBand_' + b);
-                                var lb = document.getElementById('fsEqVal_' + b);
-                                if (sl) sl.value = dbVal;
-                                if (lb) lb.textContent = fmtDb(dbVal);
-                            }
-                        }
-
-                        window.fsToggleEq = function() {
-                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.toggleEqualizer === 'function') {
-                                fsEqState = JSON.parse(window.SenseysGeminiBridge.toggleEqualizer());
-                                renderFsEq();
-                            }
-                        };
-
-                        window.fsSelectEqPreset = function(presetId) {
-                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.selectEqualizerPreset === 'function') {
-                                fsEqState = JSON.parse(window.SenseysGeminiBridge.selectEqualizerPreset(presetId));
-                                renderFsEq();
-                            }
-                        };
-
-                        window.fsOnBandInput = function(bandIdx, rawVal) {
-                            var db = parseInt(rawVal, 10) || 0;
-                            var lb = document.getElementById('fsEqVal_' + bandIdx);
-                            if (lb) lb.textContent = fmtDb(db);
-                            if (window.SenseysGeminiBridge && typeof window.SenseysGeminiBridge.setEqualizerBand === 'function') {
-                                fsEqState = JSON.parse(window.SenseysGeminiBridge.setEqualizerBand(bandIdx, db));
-                                var tBtn = document.getElementById('fsEqToggleBtn');
-                                if (tBtn && fsEqState.enabled) {
-                                    tBtn.textContent = 'AÇIK ●';
-                                    tBtn.style.background = 'linear-gradient(135deg, #00c853 0%, #009624 100%)';
-                                }
-                                var subEl = document.getElementById('fsEqSubtitle');
-                                if (subEl) {
-                                    subEl.textContent = 'Aktif Şablon: ✍️ Manuel (Özel)';
-                                    subEl.style.color = '#69f0ae';
-                                }
-                                var pKeys = ['super_bass', 'pop', 'rock', 'vocal', 'cinema', 'flat'];
-                                for (var i = 0; i < pKeys.length; i++) {
-                                    var el = document.getElementById('fsEqPreset_' + pKeys[i]);
-                                    if (el) el.className = 'eq-preset-btn';
-                                }
-                            }
-                        };
 
                         function renderFsVideoMode() {
                             var labels = {
@@ -7655,9 +6601,6 @@ class BrowserController(
 
                         try {
                             if (window.SenseysGeminiBridge) {
-                                if (typeof window.SenseysGeminiBridge.getEqualizerStateJson === 'function') {
-                                    fsEqState = JSON.parse(window.SenseysGeminiBridge.getEqualizerStateJson());
-                                }
                                 if (typeof window.SenseysGeminiBridge.getVideoFitPreference === 'function') {
                                     fsVideoFit = window.SenseysGeminiBridge.getVideoFitPreference();
                                 }
@@ -7666,7 +6609,6 @@ class BrowserController(
                                 }
                             }
                         } catch (e) {}
-                        renderFsEq();
                         renderFsVideoMode();
                         renderFsHomeControls();
                     })();
@@ -11049,536 +9991,6 @@ class BrowserController(
         """.trimIndent()
     }
 
-    private fun buildPhoneAppsHubHtml(): String {
-        val ctx = rootView.context
-        val isCarActivity = ctx is CarBrowserActivity
-        val diag = AndroidAutoManager.inspectStatus(ctx)
-        val a11yOn = PhoneControlAccessibilityService.isRunning()
-        val shizukuOn = diag.isShizukuRunning && diag.isShizukuPermissionGranted
-        val touchReady = a11yOn || shizukuOn
-        val pocketDim = PhoneAppsManager.isPocketDimEnabled(ctx)
-
-        return """
-            <!DOCTYPE html>
-            <html lang="tr">
-            <head>
-                <meta charset="UTF-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                <title>Telefon Uygulamaları</title>
-                <style>
-                    * {
-                        box-sizing: border-box;
-                        margin: 0;
-                        padding: 0;
-                        user-select: none;
-                        -webkit-user-select: none;
-                        -webkit-tap-highlight-color: transparent;
-                    }
-                    input {
-                        user-select: text !important;
-                        -webkit-user-select: text !important;
-                    }
-                    html, body {
-                        width: 100%;
-                        min-height: 100%;
-                        background: radial-gradient(circle at top, #172554 0%, #0b0f19 78%);
-                        color: #f8fafc;
-                        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-                    }
-                    body {
-                        padding: 14px 14px 36px 14px;
-                        display: flex;
-                        justify-content: center;
-                    }
-                    .wrap {
-                        width: 100%;
-                        max-width: 1040px;
-                        display: flex;
-                        flex-direction: column;
-                        gap: 12px;
-                    }
-                    .header-bar {
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 10px;
-                        flex-wrap: wrap;
-                        background: rgba(30, 41, 59, 0.72);
-                        border: 1px solid rgba(148, 163, 184, 0.22);
-                        border-radius: 18px;
-                        padding: 12px 15px;
-                    }
-                    .h-title {
-                        font-size: 18px;
-                        font-weight: 800;
-                        color: #ffffff;
-                    }
-                    .h-sub {
-                        font-size: 12px;
-                        color: #94a3b8;
-                        margin-top: 2px;
-                    }
-                    .h-actions {
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                        flex-wrap: wrap;
-                    }
-                    .pill-btn {
-                        padding: 9px 13px;
-                        border-radius: 12px;
-                        border: 1px solid rgba(255, 255, 255, 0.16);
-                        background: rgba(255, 255, 255, 0.08);
-                        color: #ffffff;
-                        font-size: 12.5px;
-                        font-weight: 800;
-                        text-decoration: none;
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 6px;
-                    }
-                    .pill-btn:active {
-                        transform: scale(0.97);
-                    }
-                    .pill-mirror {
-                        background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
-                        border-color: rgba(147, 197, 253, 0.55);
-                    }
-                    .controls-strip {
-                        display: grid;
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                        gap: 10px;
-                    }
-                    .ctrl-card {
-                        background: rgba(15, 23, 42, 0.85);
-                        border: 1px solid rgba(255, 255, 255, 0.11);
-                        border-radius: 16px;
-                        padding: 12px 14px;
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 10px;
-                    }
-                    .ctrl-title {
-                        font-size: 13.5px;
-                        font-weight: 800;
-                        color: #f1f5f9;
-                    }
-                    .ctrl-desc {
-                        font-size: 11.5px;
-                        color: #94a3b8;
-                        margin-top: 2px;
-                        line-height: 1.35;
-                    }
-                    .switch {
-                        width: 50px;
-                        height: 28px;
-                        border-radius: 999px;
-                        padding: 3px;
-                        display: inline-flex;
-                        align-items: center;
-                        flex-shrink: 0;
-                        cursor: pointer;
-                    }
-                    .switch.on {
-                        background: #00c853;
-                        justify-content: flex-end;
-                    }
-                    .switch.off {
-                        background: #475569;
-                        justify-content: flex-start;
-                    }
-                    .knob {
-                        width: 22px;
-                        height: 22px;
-                        border-radius: 50%;
-                        background: #ffffff;
-                    }
-                    .search-bar {
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                        background: rgba(15, 23, 42, 0.9);
-                        border: 1px solid rgba(96, 165, 250, 0.35);
-                        border-radius: 15px;
-                        padding: 8px 10px;
-                    }
-                    .search-inp {
-                        flex: 1;
-                        min-width: 120px;
-                        background: transparent;
-                        border: none;
-                        color: #ffffff;
-                        font-size: 15px;
-                        font-weight: 700;
-                        outline: none;
-                        padding: 6px;
-                    }
-                    .sec-heading {
-                        font-size: 13px;
-                        font-weight: 800;
-                        color: #93c5fd;
-                        padding: 2px 4px;
-                        display: flex;
-                        align-items: center;
-                        justify-content: space-between;
-                    }
-                    .apps-grid {
-                        display: grid;
-                        grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-                        gap: 10px;
-                    }
-                    .app-tile {
-                        position: relative;
-                        background: rgba(30, 41, 59, 0.68);
-                        border: 1px solid rgba(255, 255, 255, 0.09);
-                        border-radius: 16px;
-                        padding: 13px 8px 11px 8px;
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        gap: 8px;
-                        cursor: pointer;
-                        text-align: center;
-                        transition: transform 0.12s ease, background 0.12s ease;
-                    }
-                    .app-tile:active {
-                        transform: scale(0.95);
-                        background: rgba(59, 130, 246, 0.25);
-                    }
-                    .app-tile.pinned {
-                        border-color: rgba(250, 204, 21, 0.45);
-                        background: linear-gradient(180deg, rgba(30, 58, 138, 0.55) 0%, rgba(15, 23, 42, 0.85) 100%);
-                    }
-                    .app-icon {
-                        width: 50px;
-                        height: 50px;
-                        border-radius: 13px;
-                        object-fit: contain;
-                        background: rgba(255, 255, 255, 0.06);
-                    }
-                    .app-icon-fallback {
-                        width: 50px;
-                        height: 50px;
-                        border-radius: 13px;
-                        background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        font-size: 22px;
-                        font-weight: 800;
-                        color: #ffffff;
-                    }
-                    .app-name {
-                        font-size: 12.5px;
-                        font-weight: 700;
-                        color: #f1f5f9;
-                        line-height: 1.25;
-                        max-width: 100%;
-                        display: -webkit-box;
-                        -webkit-line-clamp: 2;
-                        -webkit-box-orient: vertical;
-                        overflow: hidden;
-                    }
-                    .pin-star {
-                        position: absolute;
-                        top: 6px;
-                        right: 6px;
-                        width: 24px;
-                        height: 24px;
-                        border-radius: 50%;
-                        background: rgba(15, 23, 42, 0.65);
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        font-size: 12px;
-                        color: #94a3b8;
-                    }
-                    .app-tile.pinned .pin-star {
-                        color: #facc15;
-                    }
-                    .loading-box {
-                        padding: 28px;
-                        text-align: center;
-                        color: #cbd5e1;
-                        font-size: 14px;
-                        font-weight: 700;
-                        background: rgba(15, 23, 42, 0.6);
-                        border-radius: 16px;
-                    }
-                    .hidden {
-                        display: none !important;
-                    }
-                    @media (max-width: 680px) {
-                        .controls-strip {
-                            grid-template-columns: 1fr;
-                        }
-                        .apps-grid {
-                            grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-                        }
-                    }
-                </style>
-            </head>
-            <body>
-                <div class="wrap">
-                    <div class="header-bar">
-                        <div>
-                            <div class="h-title">📱 Telefondaki Uygulamalarım</div>
-                            <div class="h-sub">Uygulamaya dokunduğunuzda browser ekranında açılır • Otomatik uyanık tutma aktif</div>
-                        </div>
-                        <div class="h-actions">
-                            <button type="button" class="pill-btn pill-mirror" onclick="openDirectPhoneMirror()">
-                                📲 Telefon Ana Ekranını Yansıt
-                            </button>
-                            <a class="pill-btn" href="senseys://home">🏠 Ana Ekran</a>
-                        </div>
-                    </div>
-
-                    <div class="controls-strip">
-                        <!-- Dokunmatik Kontrol Durumu -->
-                        <div class="ctrl-card">
-                            <div>
-                                <div id="touchStatusTitle" class="ctrl-title">
-                                    ${if (touchReady) "✅ Araçtan Dokunmatik Kontrol Hazır" else "⚠️ Dokunmatik Kontrol İzni Gerekli"}
-                                </div>
-                                <div id="touchStatusDesc" class="ctrl-desc">
-                                    ${escapeHtmlText(PhoneAppsManager.getTouchControlMethodLabel(ctx))}
-                                </div>
-                            </div>
-                            ${if (!a11yOn) """
-                            <button type="button" class="pill-btn" style="background:rgba(59,130,246,0.25); border-color:rgba(96,165,250,0.5); white-space:nowrap;" onclick="enableTouchAccessibility()">
-                                👆 İzin Aç
-                            </button>
-                            """ else """
-                            <span style="font-size:12px; font-weight:800; color:#69f0ae; white-space:nowrap;">AKTİF</span>
-                            """}
-                        </div>
-
-                        <!-- Cep / Ekran Karartma Modu -->
-                        <div class="ctrl-card" style="cursor:pointer;" onclick="togglePocketDim()">
-                            <div>
-                                <div class="ctrl-title">🌑 Telefon Ekranını Karart (Cep Modu)</div>
-                                <div class="ctrl-desc">Yansıtma sırasında telefon uyanık kalır, ışığı en düşüğe iner (ısınmaz &amp; göz almaz).</div>
-                            </div>
-                            <span id="pocketDimSwitch" class="switch ${if (pocketDim) "on" else "off"}"><span class="knob"></span></span>
-                        </div>
-                    </div>
-
-                    <!-- Uygulama Arama Çubuğu -->
-                    <div class="search-bar">
-                        <span>🔍</span>
-                        <input id="appSearchInput" type="text" class="search-inp" placeholder="Uygulama ara (Örn: WhatsApp, Haritalar, Yandex, Spotify, E-Devlet)..." />
-                        <button type="button" class="pill-btn" style="padding:7px 10px;" onclick="clearAppSearch()">✕</button>
-                        <button type="button" class="pill-btn" style="padding:7px 10px;" onclick="startAppVoiceSearch()">🎤</button>
-                        <button type="button" class="pill-btn" data-keep-kb="1" style="padding:7px 10px;" onclick="openAppsCarKeyboard(event)">⌨️</button>
-                    </div>
-
-                    <!-- Son Açılanlar / Sabitlenenler -->
-                    <div id="recentsSection" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
-                        <div class="sec-heading">
-                            <span>⚡ Hızlı Erişim (Sabitlenen &amp; Son Açılanlar)</span>
-                            <span style="font-size:11px; color:#94a3b8;">Sabitlemek için ★ simgesine dokunun</span>
-                        </div>
-                        <div id="recentsGrid" class="apps-grid"></div>
-                    </div>
-
-                    <!-- Tüm Yüklü Uygulamalar -->
-                    <div style="display:flex; flex-direction:column; gap:8px;">
-                        <div class="sec-heading">
-                            <span id="allAppsTitle">📲 Yüklü Uygulamalar Yükleniyor...</span>
-                        </div>
-                        <div id="loadingIndicator" class="loading-box">⏳ Telefondaki uygulamalar listeleniyor...</div>
-                        <div id="allAppsGrid" class="apps-grid"></div>
-                    </div>
-                </div>
-
-                <script>
-                    var allApps = [];
-                    var pocketDimOn = $pocketDim;
-                    var isCarProjected = $isCarActivity;
-
-                    function normTr(str) {
-                        if (!str) return '';
-                        var map = {'İ':'i','I':'i','ı':'i','Ş':'s','ş':'s','Ğ':'g','ğ':'g','Ü':'u','ü':'u','Ö':'o','ö':'o','Ç':'c','ç':'c'};
-                        var out = '';
-                        for (var i = 0; i < str.length; i++) {
-                            var c = str.charAt(i);
-                            out += (map[c] !== undefined) ? map[c] : c.toLowerCase();
-                        }
-                        return out.trim();
-                    }
-
-                    function esc(s) {
-                        return String(s || '')
-                            .replace(/&/g, '&amp;')
-                            .replace(/</g, '&lt;')
-                            .replace(/>/g, '&gt;')
-                            .replace(/"/g, '&quot;');
-                    }
-
-                    function buildTileHtml(app) {
-                        var firstChar = esc((app.name || '?').charAt(0).toUpperCase());
-                        var iconPart = app.icon
-                            ? '<img class="app-icon" src="' + app.icon + '" alt="" />'
-                            : '<div class="app-icon-fallback">' + firstChar + '</div>';
-                        var pinCls = app.pinned ? ' pinned' : '';
-                        var starChar = app.pinned ? '★' : '☆';
-                        return '<div class="app-tile' + pinCls + '" onclick="openApp(\'' + esc(app.pkg) + '\')">' +
-                            '<span class="pin-star" onclick="togglePinApp(\'' + esc(app.pkg) + '\', event)" title="Sabitle">' + starChar + '</span>' +
-                            iconPart +
-                            '<div class="app-name">' + esc(app.name) + '</div>' +
-                            '</div>';
-                    }
-
-                    function renderApps() {
-                        var q = normTr(document.getElementById('appSearchInput').value || '');
-                        var recSec = document.getElementById('recentsSection');
-                        var recGrid = document.getElementById('recentsGrid');
-                        var allGrid = document.getElementById('allAppsGrid');
-                        var titleEl = document.getElementById('allAppsTitle');
-
-                        var filtered = [];
-                        for (var i = 0; i < allApps.length; i++) {
-                            var a = allApps[i];
-                            if (!q || normTr(a.name).indexOf(q) !== -1 || normTr(a.pkg).indexOf(q) !== -1) {
-                                filtered.push(a);
-                            }
-                        }
-
-                        if (!q) {
-                            var quick = allApps.filter(function(x) { return x.pinned || (x.recentIdx !== undefined && x.recentIdx >= 0); });
-                            quick.sort(function(a, b) {
-                                if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-                                return (a.recentIdx || 99) - (b.recentIdx || 99);
-                            });
-                            quick = quick.slice(0, 8);
-                            if (quick.length > 0) {
-                                recSec.classList.remove('hidden');
-                                recGrid.innerHTML = quick.map(buildTileHtml).join('');
-                            } else {
-                                recSec.classList.add('hidden');
-                                recGrid.innerHTML = '';
-                            }
-                        } else {
-                            recSec.classList.add('hidden');
-                        }
-
-                        titleEl.textContent = q
-                            ? ('🔍 Eşleşen Uygulamalar (' + filtered.length + ')')
-                            : ('📲 Tüm Yüklü Uygulamalar (' + filtered.length + ')');
-                        allGrid.innerHTML = filtered.map(buildTileHtml).join('');
-                    }
-
-                    window.__onPhoneAppsLoaded = function(rawJson) {
-                        document.getElementById('loadingIndicator').classList.add('hidden');
-                        try {
-                            var data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
-                            allApps = (data && data.apps) ? data.apps : [];
-                            if (data && data.pocketDimEnabled !== undefined) {
-                                pocketDimOn = !!data.pocketDimEnabled;
-                                document.getElementById('pocketDimSwitch').className = pocketDimOn ? 'switch on' : 'switch off';
-                            }
-                            if (data && data.touchMethodLabel) {
-                                document.getElementById('touchStatusDesc').textContent = data.touchMethodLabel;
-                                document.getElementById('touchStatusTitle').textContent = data.touchReady
-                                    ? '✅ Araçtan Dokunmatik Kontrol Hazır'
-                                    : '⚠️ Dokunmatik Kontrol İzni Gerekli';
-                            }
-                        } catch (e) {}
-                        renderApps();
-                    };
-
-                    window.openApp = function(pkg) {
-                        if (window.SenseysAppsBridge) {
-                            window.SenseysAppsBridge.launchApp(pkg, true);
-                        }
-                    };
-
-                    window.openDirectPhoneMirror = function() {
-                        if (window.SenseysAppsBridge) {
-                            window.SenseysAppsBridge.startFullMirror();
-                        }
-                    };
-
-                    window.togglePinApp = function(pkg, ev) {
-                        if (ev && ev.stopPropagation) ev.stopPropagation();
-                        if (!window.SenseysAppsBridge) return;
-                        var nowPinned = window.SenseysAppsBridge.togglePin(pkg);
-                        for (var i = 0; i < allApps.length; i++) {
-                            if (allApps[i].pkg === pkg) {
-                                allApps[i].pinned = !!nowPinned;
-                                break;
-                            }
-                        }
-                        renderApps();
-                    };
-
-                    window.togglePocketDim = function() {
-                        if (!window.SenseysAppsBridge) return;
-                        var next = !pocketDimOn;
-                        pocketDimOn = !!window.SenseysAppsBridge.setPocketDim(next);
-                        document.getElementById('pocketDimSwitch').className = pocketDimOn ? 'switch on' : 'switch off';
-                    };
-
-                    window.enableTouchAccessibility = function() {
-                        if (window.SenseysAppsBridge) {
-                            window.SenseysAppsBridge.openAccessibilitySettings();
-                        }
-                    };
-
-                    window.clearAppSearch = function() {
-                        var inp = document.getElementById('appSearchInput');
-                        inp.value = '';
-                        renderApps();
-                        try { inp.focus(); } catch (e) {}
-                        window.__senseysLastInput = inp;
-                    };
-
-                    window.startAppVoiceSearch = function() {
-                        var inp = document.getElementById('appSearchInput');
-                        try { inp.focus(); } catch (e) {}
-                        window.__senseysLastInput = inp;
-                        if (window.SenseysMediaBridge && typeof window.SenseysMediaBridge.startVoiceSearch === 'function') {
-                            window.SenseysMediaBridge.startVoiceSearch('apps_search');
-                        }
-                    };
-
-                    window.__onAppsVoiceSearch = function(spoken) {
-                        var inp = document.getElementById('appSearchInput');
-                        if (!inp) return;
-                        inp.value = spoken || '';
-                        renderApps();
-                    };
-
-                    window.openAppsCarKeyboard = function(ev) {
-                        if (ev && ev.stopPropagation) ev.stopPropagation();
-                        var inp = document.getElementById('appSearchInput');
-                        if (inp) {
-                            try { inp.focus(); } catch (e) {}
-                            window.__senseysLastInput = inp;
-                        }
-                        if (window.SenseysAppsBridge) {
-                            window.SenseysAppsBridge.openInAppKeyboard();
-                        }
-                    };
-
-                    (function initAppsHub() {
-                        var inp = document.getElementById('appSearchInput');
-                        if (inp) {
-                            inp.addEventListener('focus', function() { window.__senseysLastInput = inp; });
-                            inp.addEventListener('input', function() { renderApps(); });
-                        }
-                        if (window.SenseysAppsBridge && typeof window.SenseysAppsBridge.loadAppsAsync === 'function') {
-                            window.SenseysAppsBridge.loadAppsAsync();
-                        }
-                    })();
-                </script>
-            </body>
-            </html>
-        """.trimIndent()
-    }
-
     private fun buildLocalMusicHubHtml(): String {
         return """
             <!DOCTYPE html>
@@ -13067,10 +11479,6 @@ class BrowserController(
                         if (window.SenseysMusicBridge) window.SenseysMusicBridge.loadLibraryAsync(true);
                     };
 
-                    window.openEqualizerPanel = function() {
-                        if (window.SenseysMusicBridge) window.SenseysMusicBridge.openEqualizer();
-                    };
-
                     window.clearSearch = function() {
                         var inp = document.getElementById('musicSearchInput');
                         inp.value = '';
@@ -13660,12 +12068,22 @@ class BrowserController(
 
     fun onResume() {
         val ctx = rootView.context
-        if (!isMirrorModeActive) {
-            webView.keepMediaAlive = AndroidAutoManager.isDriveBypassEnabled(ctx)
-            webView.onResume()
-        }
+        webView.keepMediaAlive = AndroidAutoManager.isDriveBypassEnabled(ctx)
+        webView.onResume()
         webView.resumeTimers()
         AndroidAutoManager.ensureDrivingMediaSessionActive(ctx)
+        if (!isRamCleaningInUi) {
+            refreshRamStatusUi(pushToWeb = true)
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        RamMemoryManager.onSystemTrimMemory(rootView.context, webView, level)
+        if (!isRamCleaningInUi) {
+            mainHandler.post {
+                refreshRamStatusUi(pushToWeb = true)
+            }
+        }
     }
 
     /**
@@ -13674,10 +12092,8 @@ class BrowserController(
      */
     fun onPause() {
         val ctx = rootView.context
-        if (!isMirrorModeActive) {
-            webView.keepMediaAlive = AndroidAutoManager.isDriveBypassEnabled(ctx)
-            webView.resumeTimers()
-        }
+        webView.keepMediaAlive = AndroidAutoManager.isDriveBypassEnabled(ctx)
+        webView.resumeTimers()
     }
 
     fun onDestroy() {
@@ -13688,13 +12104,8 @@ class BrowserController(
         AndroidAutoManager.setMediaSessionCallbackListener(null)
         AndroidAutoManager.releaseDrivingMediaSession(ctx)
         mainHandler.removeCallbacks(keepAliveRunnable)
+        mainHandler.removeCallbacks(ramMonitorRunnable)
         AndroidAutoManager.removeStateListener(androidAutoStateListener)
-        PhoneAppsManager.removeMirrorSessionListener(mirrorAppSessionListener)
-        PhoneAppsManager.onMirrorViewClosed(ctx)
-        ScreenMirrorService.setFrameListener(null)
-        ScreenMirrorService.removeStateListener(projectionStateListener)
-        ScreenMirrorService.stopCarReceiver()
-        ScreenMirrorService.detachSurface(mirrorSurfaceView.holder.surface)
         try {
             webView.keepMediaAlive = false
             webView.evaluateJavascript(

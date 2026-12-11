@@ -1,11 +1,19 @@
 package com.app45.senseysbrowser
 
 import android.Manifest
+import android.app.UiModeManager
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -29,11 +37,13 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.nio.ByteBuffer
 import java.text.Collator
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -137,6 +147,26 @@ object LocalMusicPlayerManager {
         override fun sizeOf(key: String, value: ByteArray): Int {
             return value.size.coerceAtLeast(16)
         }
+    }
+
+    /**
+     * Düşük RAM veya manuel bellek temizleme sırasında aktif müzik çalımı bozmadan
+     * kapak resmi ve ID3 önbelleklerini boşaltır; serbest bırakılan bayt miktarını döndürür.
+     */
+    fun trimMemoryCaches(): Long {
+        var freedBytes = 0L
+        try {
+            freedBytes += coverArtCache.size().toLong().coerceAtLeast(0L)
+            coverArtCache.evictAll()
+        } catch (_: Throwable) {
+        }
+        try {
+            freedBytes += (id3MetaCache.size * 256L) + (safDurationCache.size * 64L)
+            id3MetaCache.clear()
+            safDurationCache.clear()
+        } catch (_: Throwable) {
+        }
+        return freedBytes
     }
 
     fun getCoverArtBytes(context: Context, trackId: String): ByteArray? {
@@ -247,10 +277,185 @@ object LocalMusicPlayerManager {
     private var isMusicHubVisible: Boolean = false
 
     @Volatile
-    private var cachedAudioLatencyMs: Long = 130L
+    private var cachedAudioLatencyMs: Long = 45L
 
     @Volatile
     private var lastLatencyCheckMs: Long = 0L
+
+    @Volatile
+    private var isNoisyReceiverRegistered: Boolean = false
+
+    @Volatile
+    private var isAudioDeviceCallbackRegistered: Boolean = false
+
+    private var registeredMonitorContext: Context? = null
+
+    private fun isMediaHeadsetOrBtSinkType(type: Int): Boolean {
+        return when (type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            26, // TYPE_BLE_HEADSET
+            27, // TYPE_BLE_SPEAKER
+            30, // TYPE_BLE_BROADCAST
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            22, // TYPE_USB_HEADSET
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            23  // TYPE_HEARING_AID
+            -> true
+            else -> false
+        }
+    }
+
+    /**
+     * Kablosuz Android Auto el sıkışmasında araç Bluetooth A2DP'den Android Auto Wi-Fi (REMOTE_SUBMIX)
+     * ses kanalına geçerken müziğin kesilmemesi, ancak bunun dışındaki tüm kulaklık / Bluetooth kopmalarında
+     * telefon hoparlörüne ses sızmadan anında duraklatılması için aktif AA ses kanalını kontrol eder.
+     */
+    private fun isAndroidAutoProjectionAudioActive(context: Context): Boolean {
+        return try {
+            if (!WelcomeVoiceManager.isInCarEnvironment(context)) return false
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.isSink && it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX
+                }
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasAnyExternalMediaHeadsetConnected(context: Context): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.isSink && (isMediaHeadsetOrBtSinkType(it.type) || it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX)
+                }
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun pauseOnExternalAudioDisconnect(context: Context) {
+        val appCtx = context.applicationContext
+        lastLatencyCheckMs = 0L
+        val action = Runnable {
+            if (!isMusicActiveSession) return@Runnable
+            val ep = exoPlayer
+            val activelyPlaying = isPlayingState || ep?.isPlaying == true || ep?.playWhenReady == true
+            if (!activelyPlaying) return@Runnable
+            if (isAndroidAutoProjectionAudioActive(appCtx)) return@Runnable
+
+            // Telefon hoparlörüne tek milisaniye bile ses kaçmaması için önce anında sessize alıp duraklat
+            try {
+                ep?.volume = 0f
+                ep?.pause()
+            } catch (_: Throwable) {
+            }
+            pause(appCtx)
+            mainHandler.postDelayed({
+                if (!isPlayingState) {
+                    try {
+                        exoPlayer?.volume = currentVolume
+                    } catch (_: Throwable) {
+                    }
+                }
+            }, 200L)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.post(action)
+        }
+    }
+
+    private val audioBecomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && context != null) {
+                pauseOnExternalAudioDisconnect(context)
+            }
+        }
+    }
+
+    private val audioOutputDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
+            lastLatencyCheckMs = 0L
+            val ctx = registeredMonitorContext ?: return
+            exoPlayer?.setHandleAudioBecomingNoisy(!isAndroidAutoProjectionAudioActive(ctx))
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
+            lastLatencyCheckMs = 0L
+            val ctx = registeredMonitorContext ?: return
+            var mediaHeadsetRemoved = false
+            var btScoRemoved = false
+            for (dev in removedDevices) {
+                if (!dev.isSink) continue
+                if (isMediaHeadsetOrBtSinkType(dev.type)) {
+                    mediaHeadsetRemoved = true
+                    break
+                } else if (dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                    btScoRemoved = true
+                }
+            }
+            if (mediaHeadsetRemoved || (btScoRemoved && !hasAnyExternalMediaHeadsetConnected(ctx))) {
+                pauseOnExternalAudioDisconnect(ctx)
+            }
+        }
+    }
+
+    private fun ensureAudioDisconnectMonitorsRegistered(context: Context) {
+        val appCtx = context.applicationContext
+        registeredMonitorContext = appCtx
+        if (!isNoisyReceiverRegistered) {
+            try {
+                val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appCtx.registerReceiver(audioBecomingNoisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    appCtx.registerReceiver(audioBecomingNoisyReceiver, filter)
+                }
+                isNoisyReceiverRegistered = true
+            } catch (_: Throwable) {
+            }
+        }
+        if (!isAudioDeviceCallbackRegistered) {
+            try {
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {
+                    am.registerAudioDeviceCallback(audioOutputDeviceCallback, mainHandler)
+                    isAudioDeviceCallbackRegistered = true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun unregisterAudioDisconnectMonitors(context: Context) {
+        val appCtx = context.applicationContext
+        if (isNoisyReceiverRegistered) {
+            try {
+                appCtx.unregisterReceiver(audioBecomingNoisyReceiver)
+            } catch (_: Throwable) {
+            }
+            isNoisyReceiverRegistered = false
+        }
+        if (isAudioDeviceCallbackRegistered) {
+            try {
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.unregisterAudioDeviceCallback(audioOutputDeviceCallback)
+            } catch (_: Throwable) {
+            }
+            isAudioDeviceCallbackRegistered = false
+        }
+    }
 
     fun isMusicHubCurrentlyVisible(): Boolean = isMusicHubVisible
 
@@ -266,6 +471,11 @@ object LocalMusicPlayerManager {
         }
     }
 
+    /**
+     * DefaultAudioSink.getCurrentPositionUs() zaten AudioTrack PCM tamponunu (250-750 ms) ve
+     * Android Audio HAL zaman damgasını hesaba kattığı için yalnızca HAL sonrası kalan fiziksel
+     * iletim farkını (Android Auto araç tamponu, Bluetooth sink DSP veya hoparlör çıkışı) döndürür.
+     */
     private fun resolveAudioOutputDelayMs(context: Context?): Long {
         val now = SystemClock.elapsedRealtime()
         if (now - lastLatencyCheckMs < 3000L) {
@@ -274,24 +484,48 @@ object LocalMusicPlayerManager {
         lastLatencyCheckMs = now
         val ctx = context?.applicationContext ?: return cachedAudioLatencyMs
         cachedAudioLatencyMs = try {
+            val isNativeAutomotive = try {
+                ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)
+            } catch (_: Exception) {
+                false
+            }
+            val uiModeMgr = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isCarProjectionMode = !isNativeAutomotive &&
+                (uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_CAR)
+
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-            var isBtOrCar = ScreenMirrorService.isCarDevice(ctx)
-            if (!isBtOrCar && am != null) {
+            var hasRemoteSubmix = false
+            var hasBtOutput = false
+
+            if (am != null) {
                 @Suppress("DEPRECATION")
                 if (am.isBluetoothA2dpOn || am.isBluetoothScoOn) {
-                    isBtOrCar = true
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    hasBtOutput = true
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     val outs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-                    isBtOrCar = outs.any {
-                        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    for (dev in outs) {
+                        when (dev.type) {
+                            android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> hasRemoteSubmix = true
+                            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                            26, // TYPE_BLE_HEADSET
+                            27, // TYPE_BLE_SPEAKER
+                            30  // TYPE_BLE_BROADCAST
+                            -> hasBtOutput = true
+                        }
                     }
                 }
             }
-            // Burst zamanlayıcısına ek olarak araç Bluetooth A2DP sink gecikmesi ~140 ms, hoparlör ~25 ms
-            if (isBtOrCar) 140L else 25L
+
+            when {
+                isCarProjectionMode || hasRemoteSubmix -> 115L
+                hasBtOutput -> 85L
+                isNativeAutomotive || AndroidAutoManager.isCarDevice(ctx) -> 45L
+                else -> 25L
+            }
         } catch (_: Exception) {
-            90L
+            45L
         }
         return cachedAudioLatencyMs
     }
@@ -301,7 +535,7 @@ object LocalMusicPlayerManager {
             if (!isMusicHubVisible) return
             pushSpectrumToWebView()
             if (isMusicHubVisible && isMusicActiveSession && isPlayingState && attachedWebViewRef?.get() != null) {
-                mainHandler.postDelayed(this, 33L)
+                mainHandler.postDelayed(this, 24L)
             }
         }
     }
@@ -358,16 +592,16 @@ object LocalMusicPlayerManager {
                 if (hasAudioPermission(appCtx)) {
                     onPermissionOrFolderChanged(appCtx)
                 } else {
-                    MirrorPermissionActivity.launchAudioPermissionOnPhone(appCtx)
+                    MusicPermissionActivity.launchAudioPermissionOnPhone(appCtx)
                 }
             }
         } else {
-            MirrorPermissionActivity.launchAudioPermissionOnPhone(appCtx)
+            MusicPermissionActivity.launchAudioPermissionOnPhone(appCtx)
         }
     }
 
     fun openSystemFolderPicker(context: Context) {
-        MirrorPermissionActivity.launchFolderPickerOnPhone(context.applicationContext)
+        MusicPermissionActivity.launchFolderPickerOnPhone(context.applicationContext)
     }
 
     fun onPermissionOrFolderChanged(context: Context) {
@@ -1182,34 +1416,63 @@ object LocalMusicPlayerManager {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
-                return DefaultAudioSink.Builder(context)
+                val baseSink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(spectrumProcessor))
                     .build()
+                return object : ForwardingAudioSink(baseSink) {
+                    override fun handleBuffer(
+                        buffer: ByteBuffer,
+                        presentationTimeUs: Long,
+                        encodedAccessUnitCount: Int
+                    ): Boolean {
+                        spectrumProcessor.onSinkInputBuffer(buffer, presentationTimeUs)
+                        return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+                    }
+
+                    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+                        val posUs = super.getCurrentPositionUs(sourceEnded)
+                        if (posUs != AudioSink.CURRENT_POSITION_NOT_SET) {
+                            SpectrumAudioProcessor.updateAudiblePositionUs(posUs)
+                        }
+                        return posUs
+                    }
+
+                    override fun play() {
+                        super.play()
+                        SpectrumAudioProcessor.onSinkPlay()
+                    }
+
+                    override fun pause() {
+                        SpectrumAudioProcessor.onSinkPause()
+                        super.pause()
+                    }
+
+                    override fun flush() {
+                        super.flush()
+                        SpectrumAudioProcessor.onSinkFlush()
+                    }
+
+                    override fun reset() {
+                        super.reset()
+                        SpectrumAudioProcessor.onSinkReset()
+                    }
+                }
             }
         }
 
         val player = ExoPlayer.Builder(appCtx, renderersFactory)
             .setAudioAttributes(audioAttrs, false)
+            .setHandleAudioBecomingNoisy(!isAndroidAutoProjectionAudioActive(appCtx))
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
         player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId > 0) {
-                    SoundEqualizerManager.attachAudioSession(appCtx, audioSessionId)
-                }
-            }
-
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     onCurrentTrackEnded(appCtx)
                 } else if (playbackState == Player.STATE_READY) {
-                    val sessionId = player.audioSessionId
-                    if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
-                        SoundEqualizerManager.attachAudioSession(appCtx, sessionId)
-                    }
                     val cur = currentTrack
                     val pDur = player.duration
                     if (cur != null && cur.durationMs <= 0L && pDur != C.TIME_UNSET && pDur > 0L) {
@@ -1221,6 +1484,12 @@ object LocalMusicPlayerManager {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    try {
+                        player.volume = currentVolume
+                    } catch (_: Throwable) {
+                    }
+                }
                 if (isMusicActiveSession) {
                     isPlayingState = isPlaying
                     syncSystemMediaAndService(appCtx)
@@ -1281,8 +1550,10 @@ object LocalMusicPlayerManager {
                 .putString(KEY_LAST_SCOPE, activeScope)
                 .apply()
 
+            ensureAudioDisconnectMonitorsRegistered(appCtx)
             AndroidAutoManager.requestDrivingAudioFocus(appCtx)
             val player = ensureExoPlayerOnMain(appCtx)
+            player.setHandleAudioBecomingNoisy(!isAndroidAutoProjectionAudioActive(appCtx))
             applyPlayerRepeatMode(appCtx)
             player.volume = currentVolume
             player.setMediaItem(MediaItem.fromUri(Uri.parse(track.uriString)))
@@ -1347,11 +1618,17 @@ object LocalMusicPlayerManager {
             isPlayingState = true
             val ep = exoPlayer
             if (ep != null && ep.mediaItemCount > 0) {
+                ensureAudioDisconnectMonitorsRegistered(appCtx)
                 AndroidAutoManager.requestDrivingAudioFocus(appCtx)
+                ep.setHandleAudioBecomingNoisy(!isAndroidAutoProjectionAudioActive(appCtx))
                 ep.volume = currentVolume
                 ep.play()
                 syncSystemMediaAndService(appCtx)
                 pushPlaybackStateToWebView(appCtx)
+                mainHandler.removeCallbacks(progressTickerRunnable)
+                mainHandler.post(progressTickerRunnable)
+                mainHandler.removeCallbacks(spectrumTickerRunnable)
+                mainHandler.post(spectrumTickerRunnable)
             } else {
                 startTrackPlayback(appCtx, tr)
             }
@@ -1360,13 +1637,18 @@ object LocalMusicPlayerManager {
 
     fun pause(context: Context) {
         val appCtx = context.applicationContext
-        mainHandler.post {
+        val doPause = Runnable {
             isPlayingState = false
             exoPlayer?.pause()
             mainHandler.removeCallbacks(spectrumTickerRunnable)
             pushSpectrumToWebView()
             syncSystemMediaAndService(appCtx)
             pushPlaybackStateToWebView(appCtx)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            doPause.run()
+        } else {
+            mainHandler.post(doPause)
         }
     }
 
@@ -1376,6 +1658,7 @@ object LocalMusicPlayerManager {
             val wasActive = isMusicActiveSession
             isMusicActiveSession = false
             isPlayingState = false
+            unregisterAudioDisconnectMonitors(appCtx)
             mainHandler.removeCallbacks(progressTickerRunnable)
             mainHandler.removeCallbacks(spectrumTickerRunnable)
             pushSpectrumToWebView()
@@ -1608,7 +1891,6 @@ object LocalMusicPlayerManager {
     class MusicBridge(
         private val context: Context,
         private val webView: WebView,
-        private val onOpenEqualizerDrawer: () -> Unit,
         private val onOpenInAppKeyboard: () -> Unit
     ) {
         @JavascriptInterface
@@ -1692,11 +1974,6 @@ object LocalMusicPlayerManager {
         @JavascriptInterface
         fun toggleFavoriteAction(trackId: String): Boolean {
             return toggleFavoriteTrack(context, trackId)
-        }
-
-        @JavascriptInterface
-        fun openEqualizer() {
-            mainHandler.post { onOpenEqualizerDrawer.invoke() }
         }
 
         @JavascriptInterface

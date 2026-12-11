@@ -12,9 +12,10 @@ import kotlin.math.*
 
 /**
  * ExoPlayer PCM akışından 2048-noktalı FFT ile 24 bantlı canlı frekans spektrumu çıkaran,
- * AudioTrack / Bluetooth A2DP / Android Auto ses arabelleği gecikmesini (latency) telafi etmek için
- * zaman damgalı halka arabellek (delay buffer) kullanan ve bas vuruşlarına (kick transient)
- * yüksek duyarlılık sağlayan ses işlemcisi.
+ * ForwardingAudioSink üzerinden alınan gerçek sunum zaman damgalarını (presentationTimeUs) ve
+ * DefaultAudioSink donanım çalma konumunu (getCurrentPositionUs / AudioTimestamp) birebir eşleyerek
+ * AudioTrack tamponu (250-750 ms) + Bluetooth A2DP / Android Auto çıkış gecikmesini mikro-saniye
+ * hassasiyetinde telafi eden ses işlemcisi.
  */
 @OptIn(UnstableApi::class)
 class SpectrumAudioProcessor : BaseAudioProcessor() {
@@ -22,16 +23,23 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
     companion object {
         const val BANDS = 24
         private const val N = 2048
-        private const val HOP_SAMPLES = 1024 // ~23 ms @ 44.1 kHz (~43 Hz analiz hızı)
-        private const val HISTORY_SIZE = 64  // ~1.5 sn ExoPlayer paket (burst) arabelleği
+        private const val HOP_SAMPLES = 1024 // ~23.2 ms @ 44.1 kHz, ~21.3 ms @ 48 kHz
+        private const val HISTORY_SIZE = 160 // ~3.5+ sn zaman damgalı spektrum geçmişi
 
         private val historyLock = Any()
-        private val historyTimes = LongArray(HISTORY_SIZE)
+        private val historyPtsUs = LongArray(HISTORY_SIZE)
         private val historyFrames = Array(HISTORY_SIZE) { FloatArray(BANDS) }
         private val historyBass = FloatArray(HISTORY_SIZE)
         private var historyWriteIdx = 0
         private var historyCount = 0
-        private var lastScheduledPlayTimeMs = 0L
+
+        // DefaultAudioSink.getCurrentPositionUs() donanım oynatma referans noktası
+        private var hasAudibleAnchor = false
+        private var hasPositionAdvanced = false
+        private var isSinkPlaying = false
+        private var initialAnchorPtsUs = Long.MIN_VALUE
+        private var lastAnchorPtsUs = Long.MIN_VALUE
+        private var lastAnchorRealtimeUs = 0L
 
         @Volatile
         var levels = FloatArray(BANDS)
@@ -40,20 +48,177 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         var bassPulse: Float = 0f
 
         /**
-         * ExoPlayer'ın toplu (burst) PCM çözme farkını ve araç Bluetooth gecikmesini telafi ederek
-         * tam o an hoparlörden duyulan ses karesine karşılık gelen spektrumu döndürür.
+         * ForwardingAudioSink.getCurrentPositionUs() tarafından ExoPlayer ses iş parçacığında çağrılır.
+         * AudioTrack iç tamponunu ve Android Audio HAL gecikmesini düşmüş gerçek çalma konumunu kaydeder.
+         */
+        fun updateAudiblePositionUs(positionUs: Long) {
+            val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            synchronized(historyLock) {
+                if (!hasAudibleAnchor) {
+                    initialAnchorPtsUs = positionUs
+                    lastAnchorPtsUs = positionUs
+                    lastAnchorRealtimeUs = nowUs
+                    hasAudibleAnchor = true
+                    hasPositionAdvanced = false
+                } else {
+                    if (abs(positionUs - lastAnchorPtsUs) > 2_000_000L) {
+                        // Flush olmadan gerçekleşen büyük süreksizlik (discontinuity) durumu
+                        initialAnchorPtsUs = positionUs
+                        hasPositionAdvanced = false
+                    } else if (positionUs > initialAnchorPtsUs + 1_000L) {
+                        // AudioTrack donanımı örnekleri fiilen dışarı vermeye başladı
+                        hasPositionAdvanced = true
+                    }
+                    lastAnchorPtsUs = positionUs
+                    lastAnchorRealtimeUs = nowUs
+                }
+            }
+        }
+
+        fun onSinkPlay() {
+            val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            synchronized(historyLock) {
+                lastAnchorRealtimeUs = nowUs
+                isSinkPlaying = true
+            }
+        }
+
+        fun onSinkPause() {
+            val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            synchronized(historyLock) {
+                if (hasAudibleAnchor && isSinkPlaying && hasPositionAdvanced) {
+                    val deltaUs = (nowUs - lastAnchorRealtimeUs).coerceIn(0L, 250_000L)
+                    lastAnchorPtsUs += deltaUs
+                }
+                lastAnchorRealtimeUs = nowUs
+                isSinkPlaying = false
+            }
+        }
+
+        /**
+         * Seek veya yeni parça hazırlığında AudioSink flush edildiğinde geçmişi temizler.
+         * Not: DefaultAudioSink.flush() iç 'playing' durumunu sıfırlamadığı için isSinkPlaying korunur.
+         */
+        fun onSinkFlush() {
+            synchronized(historyLock) {
+                resetHistoryLocked(preservePlayingState = true)
+            }
+            levels = FloatArray(BANDS)
+            bassPulse = 0f
+        }
+
+        fun onSinkReset() {
+            synchronized(historyLock) {
+                resetHistoryLocked(preservePlayingState = false)
+            }
+            levels = FloatArray(BANDS)
+            bassPulse = 0f
+        }
+
+        fun clearHistory() {
+            onSinkFlush()
+        }
+
+        private fun resetHistoryLocked(preservePlayingState: Boolean) {
+            historyCount = 0
+            historyWriteIdx = 0
+            historyPtsUs.fill(0L)
+            historyBass.fill(0f)
+            for (f in historyFrames) f.fill(0f)
+            hasAudibleAnchor = false
+            hasPositionAdvanced = false
+            initialAnchorPtsUs = Long.MIN_VALUE
+            lastAnchorPtsUs = Long.MIN_VALUE
+            lastAnchorRealtimeUs = 0L
+            if (!preservePlayingState) {
+                isSinkPlaying = false
+            }
+        }
+
+        /**
+         * O an hoparlörden / araç ses sisteminden fiilen duyulan ses karesine (PTS) karşılık gelen
+         * spektrumu iki komşu FFT penceresi arasında doğrusal enterpolasyon yaparak döndürür.
          */
         fun getSynchronizedSnapshot(extraOutputDelayMs: Long): Pair<FloatArray, Float> {
-            val targetTime = SystemClock.elapsedRealtime() - extraOutputDelayMs.coerceIn(0L, 450L)
+            val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            val extraDelayUs = extraOutputDelayMs.coerceIn(0L, 1200L) * 1000L
+
             synchronized(historyLock) {
-                if (historyCount == 0) {
-                    return levels.copyOf() to bassPulse
+                if (!hasAudibleAnchor || historyCount == 0) {
+                    return FloatArray(BANDS) to 0f
                 }
-                var bestIdx = (historyWriteIdx - 1 + HISTORY_SIZE) % HISTORY_SIZE
+
+                val interpUs = if (isSinkPlaying && hasPositionAdvanced) {
+                    (nowUs - lastAnchorRealtimeUs).coerceIn(0L, 350_000L)
+                } else {
+                    0L
+                }
+                val targetPtsUs = lastAnchorPtsUs + interpUs - extraDelayUs
+
+                val oldestIdx = (historyWriteIdx - historyCount + HISTORY_SIZE) % HISTORY_SIZE
+                val newestIdx = (historyWriteIdx - 1 + HISTORY_SIZE) % HISTORY_SIZE
+                val oldestPts = historyPtsUs[oldestIdx]
+                val newestPts = historyPtsUs[newestIdx]
+
+                // Parça başlangıcında ses henüz çıkış gecikmesini aşıp hoparlöre ulaşmadıysa erken hareket etme
+                if (targetPtsUs < oldestPts) {
+                    val leadInWindowUs = 30_000L
+                    val aheadUs = oldestPts - targetPtsUs
+                    if (aheadUs >= leadInWindowUs) {
+                        return FloatArray(BANDS) to 0f
+                    }
+                    val fade = (1f - (aheadUs.toFloat() / leadInWindowUs.toFloat())).coerceIn(0f, 1f)
+                    val out = FloatArray(BANDS)
+                    val src = historyFrames[oldestIdx]
+                    for (b in 0 until BANDS) out[b] = src[b] * fade
+                    return out to (historyBass[oldestIdx] * fade)
+                }
+
+                // Hedef zaman en yeni analiz karesini geçtiyse (parça sonu / tampon boşalması)
+                if (targetPtsUs >= newestPts) {
+                    val staleUs = targetPtsUs - newestPts
+                    if (staleUs >= 240_000L) {
+                        return FloatArray(BANDS) to 0f
+                    }
+                    val decay = if (staleUs <= 40_000L) {
+                        1f
+                    } else {
+                        (1f - ((staleUs - 40_000L).toFloat() / 200_000f)).coerceIn(0f, 1f)
+                    }
+                    val out = FloatArray(BANDS)
+                    val src = historyFrames[newestIdx]
+                    for (b in 0 until BANDS) out[b] = src[b] * decay
+                    return out to (historyBass[newestIdx] * decay)
+                }
+
+                // Komşu iki FFT karesi (t0 <= targetPtsUs <= t1) arasında alt-milisaniye enterpolasyon
+                for (k in 0 until historyCount - 1) {
+                    val idx1 = (historyWriteIdx - 1 - k + HISTORY_SIZE * 2) % HISTORY_SIZE
+                    val idx0 = (idx1 - 1 + HISTORY_SIZE) % HISTORY_SIZE
+                    val t0 = historyPtsUs[idx0]
+                    val t1 = historyPtsUs[idx1]
+                    if (targetPtsUs in t0..t1 && t1 > t0) {
+                        if (t1 - t0 <= 90_000L) {
+                            val alpha = ((targetPtsUs - t0).toFloat() / (t1 - t0).toFloat()).coerceIn(0f, 1f)
+                            val out = FloatArray(BANDS)
+                            val f0 = historyFrames[idx0]
+                            val f1 = historyFrames[idx1]
+                            for (b in 0 until BANDS) {
+                                out[b] = f0[b] + (f1[b] - f0[b]) * alpha
+                            }
+                            val pulse = historyBass[idx0] + (historyBass[idx1] - historyBass[idx0]) * alpha
+                            return out to pulse
+                        }
+                        break
+                    }
+                }
+
+                // Yedek: süreksizlik anında en yakın kareyi seç
+                var bestIdx = newestIdx
                 var bestDiff = Long.MAX_VALUE
                 for (k in 0 until historyCount) {
                     val idx = (historyWriteIdx - 1 - k + HISTORY_SIZE * 2) % HISTORY_SIZE
-                    val diff = abs(historyTimes[idx] - targetTime)
+                    val diff = abs(historyPtsUs[idx] - targetPtsUs)
                     if (diff < bestDiff) {
                         bestDiff = diff
                         bestIdx = idx
@@ -61,19 +226,6 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
                 }
                 return historyFrames[bestIdx].copyOf() to historyBass[bestIdx]
             }
-        }
-
-        fun clearHistory() {
-            synchronized(historyLock) {
-                historyCount = 0
-                historyWriteIdx = 0
-                lastScheduledPlayTimeMs = 0L
-                historyTimes.fill(0L)
-                historyBass.fill(0f)
-                for (f in historyFrames) f.fill(0f)
-            }
-            levels = FloatArray(BANDS)
-            bassPulse = 0f
         }
     }
 
@@ -89,11 +241,29 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
     private var sampleRate = 44100
     private var channels = 2
 
+    // ForwardingAudioSink.handleBuffer -> queueInput PTS köprüsü
+    private var lastSeenSinkBuffer: ByteBuffer? = null
+    private var pendingBufferPtsUs: Long = 0L
+    private var hasPendingBufferPts: Boolean = false
+    private var nextExpectedPtsUs: Long = 0L
+
+    /**
+     * ForwardingAudioSink.handleBuffer çağrısında gelen yeni PCM tamponunun başlangıç PTS değerini yakalar.
+     * Aynı tampon AudioTrack dolu olduğu için birden fazla kez yeniden denenirse ilk PTS korunur.
+     */
+    fun onSinkInputBuffer(buffer: ByteBuffer, presentationTimeUs: Long) {
+        if (buffer !== lastSeenSinkBuffer) {
+            lastSeenSinkBuffer = buffer
+            pendingBufferPtsUs = presentationTimeUs
+            hasPendingBufferPts = true
+        }
+    }
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        sampleRate = inputAudioFormat.sampleRate
+        sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         channels = inputAudioFormat.channelCount.coerceAtLeast(1)
         return inputAudioFormat
     }
@@ -102,11 +272,22 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         val size = inputBuffer.remaining()
         if (size == 0) return
 
-        // Orijinal PCM verisine dokunmadan analiz halkasına kopyala
+        val sr = sampleRate.coerceAtLeast(8000)
+        val bufferStartPtsUs = if (hasPendingBufferPts) {
+            hasPendingBufferPts = false
+            pendingBufferPtsUs
+        } else {
+            nextExpectedPtsUs
+        }
+
+        // Orijinal PCM verisine dokunmadan analiz halkasına örnek bazında kopyala ve her HOP_SAMPLES adımda analiz et.
+        // Böylece FLAC (4096 örnek), AAC (2048 örnek) veya MP3 (1152 örnek) gibi büyük paketlerde hiçbir hop atlanmaz.
         val src = inputBuffer.duplicate().order(ByteOrder.nativeOrder())
         val frameBytes = 2 * channels
         var pos = src.position()
-        var addedSamples = 0
+        var addedSamples = 0L
+        val halfWindowSamples = (N / 2).toLong()
+
         while (pos + frameBytes <= src.limit()) {
             var sum = 0
             for (c in 0 until channels) sum += src.getShort(pos + 2 * c)
@@ -114,21 +295,26 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
             ringPos = (ringPos + 1) % N
             pos += frameBytes
             addedSamples++
+            samplesSinceAnalyze++
+
+            if (samplesSinceAnalyze >= HOP_SAMPLES) {
+                samplesSinceAnalyze = 0
+                // Hann penceresinin tepe noktası (merkezi) son örneğin N/2 gerisindedir
+                val centerSampleOffset = addedSamples - halfWindowSamples
+                val windowCenterPtsUs = bufferStartPtsUs + (centerSampleOffset * 1_000_000L) / sr
+                analyze(windowCenterPtsUs)
+            }
         }
+
+        nextExpectedPtsUs = bufferStartPtsUs + (addedSamples * 1_000_000L) / sr
 
         // Sesi aynen çıkışa geçir
         val out = replaceOutputBuffer(size)
         out.put(inputBuffer)
         out.flip()
-
-        samplesSinceAnalyze += addedSamples
-        if (samplesSinceAnalyze >= HOP_SAMPLES) {
-            samplesSinceAnalyze %= HOP_SAMPLES
-            analyze()
-        }
     }
 
-    private fun analyze() {
+    private fun analyze(windowCenterPtsUs: Long) {
         for (i in 0 until N) {
             re[i] = ring[(ringPos + i) % N] * hann[i]
             im[i] = 0f
@@ -194,17 +380,9 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
             smoothBassPulse * 0.68f + rawBassPulse * 0.32f
         }
 
-        val now = SystemClock.elapsedRealtime()
-        val hopDurationMs = ((HOP_SAMPLES * 1000L) / sampleRate.coerceAtLeast(8000)).coerceIn(10L, 50L)
         synchronized(historyLock) {
-            val nextPlayTime = if (lastScheduledPlayTimeMs < now - 80L) {
-                now
-            } else {
-                (lastScheduledPlayTimeMs + hopDurationMs).coerceAtMost(now + 1100L)
-            }
-            lastScheduledPlayTimeMs = nextPlayTime
             System.arraycopy(result, 0, historyFrames[historyWriteIdx], 0, BANDS)
-            historyTimes[historyWriteIdx] = nextPlayTime
+            historyPtsUs[historyWriteIdx] = windowCenterPtsUs
             historyBass[historyWriteIdx] = smoothBassPulse
             historyWriteIdx = (historyWriteIdx + 1) % HISTORY_SIZE
             if (historyCount < HISTORY_SIZE) historyCount++
@@ -248,15 +426,26 @@ class SpectrumAudioProcessor : BaseAudioProcessor() {
         }
     }
 
-    override fun onFlush() {
+    private fun clearProcessorBuffers() {
+        ring.fill(0f)
+        ringPos = 0
         smooth.fill(0f)
         bandBaseline.fill(0f)
         smoothBassPulse = 0f
         samplesSinceAnalyze = 0
-        clearHistory()
+        lastSeenSinkBuffer = null
+        hasPendingBufferPts = false
+        pendingBufferPtsUs = 0L
+        nextExpectedPtsUs = 0L
+    }
+
+    override fun onFlush() {
+        clearProcessorBuffers()
+        onSinkFlush()
     }
 
     override fun onReset() {
-        onFlush()
+        clearProcessorBuffers()
+        onSinkReset()
     }
 }

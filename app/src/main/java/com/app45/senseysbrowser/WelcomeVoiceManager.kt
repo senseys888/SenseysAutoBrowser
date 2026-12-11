@@ -332,7 +332,7 @@ object WelcomeVoiceManager {
      */
     fun isInCarEnvironment(context: Context): Boolean {
         if (isProjectionServiceAlive) return true
-        if (ScreenMirrorService.isCarDevice(context)) return true
+        if (AndroidAutoManager.isCarDevice(context)) return true
 
         try {
             val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -521,13 +521,13 @@ object WelcomeVoiceManager {
     }
 
     fun onDeviceScreenOff(context: Context) {
-        if (ScreenMirrorService.isCarDevice(context)) {
+        if (AndroidAutoManager.isCarDevice(context)) {
             lastCarScreenOffElapsedMs = SystemClock.elapsedRealtime()
         }
     }
 
     fun onDeviceScreenOn(context: Context) {
-        if (ScreenMirrorService.isCarDevice(context)) {
+        if (AndroidAutoManager.isCarDevice(context)) {
             val offAt = lastCarScreenOffElapsedMs
             if (offAt > 0L && (SystemClock.elapsedRealtime() - offAt) >= AAOS_PARK_RESET_MS) {
                 lastCarScreenOffElapsedMs = 0L

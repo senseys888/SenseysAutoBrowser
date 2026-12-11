@@ -108,4 +108,18 @@ class SenseysApp : Application() {
         } catch (_: Throwable) {
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        RamMemoryManager.onSystemTrimMemory(this, null, level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        RamMemoryManager.onSystemTrimMemory(
+            this,
+            null,
+            android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        )
+    }
 }

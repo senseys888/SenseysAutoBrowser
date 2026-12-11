@@ -1,10 +1,12 @@
 package com.app45.senseysbrowser
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -500,10 +502,31 @@ object AndroidAutoManager {
         }
     }
 
+    /**
+     * Cihazın yerleşik araç multimedya sistemi (Android Automotive OS / Renault OpenR Link / Head Unit)
+     * olup olmadığını tespit eder.
+     */
+    fun isCarDevice(context: Context): Boolean {
+        return try {
+            val pm = context.packageManager
+            if (pm.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)) {
+                return true
+            }
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            if (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_CAR) {
+                return true
+            }
+            val model = "${Build.MANUFACTURER} ${Build.MODEL} ${Build.PRODUCT}".lowercase()
+            model.contains("automotive") || model.contains("openr") || model.contains("renault") || model.contains("ivi")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun inspectStatus(context: Context): DiagnosticReport {
         val pm = context.packageManager
         val pkgName = context.packageName
-        val isCar = ScreenMirrorService.isCarDevice(context)
+        val isCar = isCarDevice(context)
 
         tryRequestShizukuBinderFromManager(context)
 
@@ -1243,14 +1266,15 @@ object AndroidAutoManager {
 
                     override fun onStop() {
                         mainHandler.post {
+                            val inCarBypass = isDriveBypassEnabled(appCtx) && WelcomeVoiceManager.isInCarEnvironment(appCtx)
                             if (LocalMusicPlayerManager.isMusicSessionActive()) {
-                                if (isDriveBypassEnabled(appCtx) || LocalMusicPlayerManager.isWithinActivityTransitionWindow()) {
+                                if (inCarBypass || LocalMusicPlayerManager.isWithinActivityTransitionWindow()) {
                                     ensureDrivingMediaSessionActive(appCtx)
                                 } else {
                                     LocalMusicPlayerManager.pause(appCtx)
                                 }
                             } else if (RadioPlayerEngine.isRadioSessionActive()) {
-                                if (isDriveBypassEnabled(appCtx) || RadioPlayerEngine.isWithinActivityTransitionWindow()) {
+                                if (inCarBypass || RadioPlayerEngine.isWithinActivityTransitionWindow()) {
                                     ensureDrivingMediaSessionActive(appCtx)
                                 } else {
                                     RadioPlayerEngine.pause(appCtx)
@@ -1283,6 +1307,7 @@ object AndroidAutoManager {
             val actions = PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP or
                 PlaybackState.ACTION_SKIP_TO_NEXT or
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS
 
@@ -1339,6 +1364,7 @@ object AndroidAutoManager {
             val actions = PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP or
                 PlaybackState.ACTION_SKIP_TO_NEXT or
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS
 

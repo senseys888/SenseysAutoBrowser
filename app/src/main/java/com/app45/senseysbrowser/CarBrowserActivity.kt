@@ -43,10 +43,7 @@ class CarBrowserActivity : CarActivity() {
         val rootView = LayoutInflater.from(this).inflate(R.layout.activity_browser, null)
         setContentView(rootView)
 
-        browserController = BrowserController(
-            rootView = rootView,
-            onRequestMirrorPermission = { MirrorPermissionActivity.launchOnPhoneDisplay(this, null) }
-        )
+        browserController = BrowserController(rootView = rootView)
 
         mainHandler.postDelayed({
             if (!isHostDestroyed) {

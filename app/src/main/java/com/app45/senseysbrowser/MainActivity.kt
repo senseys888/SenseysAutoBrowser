@@ -2,9 +2,7 @@ package com.app45.senseysbrowser
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -16,16 +14,11 @@ import android.view.WindowManager
 
 /**
  * Telefonda doğrudan kullanım, Renault OpenR Link (Android Automotive OS) üzerinde
- * doğrudan çalışma, Android Auto & Shizuku kurulum kontrolü ve MediaProjection (Ekran Yansıtma)
- * izni almak için Activity.
+ * doğrudan çalışma ve Android Auto & Shizuku kurulum kontrolü için Activity.
  * Araç hareket ettiğinde (onPause / onStop / onConfigurationChanged / onWindowFocusChanged)
  * medya oynatımının kesilmemesi için özel yaşam döngüsü koruması içerir.
  */
 class MainActivity : Activity() {
-
-    companion object {
-        private const val REQUEST_CODE_MEDIA_PROJECTION = 4510
-    }
 
     private var browserController: BrowserController? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -84,10 +77,7 @@ class MainActivity : Activity() {
         val rootView = LayoutInflater.from(this).inflate(R.layout.activity_browser, null)
         setContentView(rootView)
 
-        browserController = BrowserController(
-            rootView = rootView,
-            onRequestMirrorPermission = { requestMediaProjectionPermission() }
-        )
+        browserController = BrowserController(rootView = rootView)
 
         // İlk ekran çizimini bekletmemek için arka plan servis, Shizuku, izin ve karşılama kontrollerini ilk kareden sonraya ertele
         rootView.postDelayed({
@@ -152,26 +142,10 @@ class MainActivity : Activity() {
         wakeLock = null
     }
 
-    private fun requestMediaProjectionPermission() {
-        val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager ?: return
-        @Suppress("DEPRECATION")
-        startActivityForResult(mpManager.createScreenCaptureIntent(), REQUEST_CODE_MEDIA_PROJECTION)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CODE_MEDIA_PROJECTION && resultCode == RESULT_OK && data != null) {
-            ScreenMirrorService.onPermissionGranted(this, resultCode, data)
-            browserController?.startScreenMirroring()
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         acquireWakeLock()
-        PhoneAppsManager.restoreBrightnessIfCrashLeftover(this)
         browserController?.onResume()
         window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
@@ -207,6 +181,16 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         // Araç hareket moduna (Drive) geçtiğinde oluşan yapılandırma değişikliklerinde Activity'yi sıfırlama
         browserController?.onResume()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        browserController?.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        browserController?.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
     }
 
     @Deprecated("Deprecated in Java")
